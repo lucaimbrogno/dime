@@ -63,9 +63,9 @@ describe("computeSplits", () => {
 
 describe("calculateBalances & simplifyDebts", () => {
   const members: TripMember[] = [
-    { id: "m1", trip_id: "t1", name: "You", email: null, is_current_user: true, created_at: "" },
-    { id: "m2", trip_id: "t1", name: "Alex", email: null, is_current_user: false, created_at: "" },
-    { id: "m3", trip_id: "t1", name: "Maya", email: null, is_current_user: false, created_at: "" },
+    { id: "m1", trip_id: "t1", name: "You", email: null, user_id: null, is_current_user: true, created_at: "" },
+    { id: "m2", trip_id: "t1", name: "Alex", email: null, user_id: null, is_current_user: false, created_at: "" },
+    { id: "m3", trip_id: "t1", name: "Maya", email: null, user_id: null, is_current_user: false, created_at: "" },
   ];
 
   const expenses: Expense[] = [

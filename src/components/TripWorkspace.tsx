@@ -13,9 +13,11 @@ import {
   CheckCircle2,
   ChevronDown,
   Compass,
+  Link2,
   Pencil,
   Plus,
   Receipt,
+  Share2,
   ShoppingBag,
   Tag,
   Trash2,
@@ -68,9 +70,13 @@ const METHOD_LABELS: Record<string, string> = {
 
 interface TripWorkspaceProps {
   initialTrip: TripDetail;
+  isGuest?: boolean;
 }
 
-export function TripWorkspace({ initialTrip }: TripWorkspaceProps) {
+export function TripWorkspace({
+  initialTrip,
+  isGuest = false,
+}: TripWorkspaceProps) {
   const router = useRouter();
   const [trip, setTrip] = useState<TripDetail>(initialTrip);
   const [tab, setTab] = useState<Tab>("expenses");
@@ -104,9 +110,36 @@ export function TripWorkspace({ initialTrip }: TripWorkspaceProps) {
   );
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
 
   const memberMap = new Map(trip.members.map((m) => [m.id, m]));
   const balanceMap = new Map(trip.balances.map((b) => [b.memberId, b]));
+
+  async function handleShareInvite() {
+    if (!trip.invite_code) return;
+    const url = `${window.location.origin}/join/${trip.invite_code}`;
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: `Join ${trip.name} on Dime`,
+          text: `Split expenses for ${trip.name} on Dime`,
+          url,
+        });
+        return;
+      } catch {
+        // User canceled share or browser declined — fall through to clipboard copy
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2200);
+    } catch {
+      window.prompt("Copy invite link:", url);
+    }
+  }
 
   async function handleDeleteExpense(expenseId: string) {
     const res = await fetch(`/api/trips/${trip.id}/expenses/${expenseId}`, {
@@ -238,6 +271,29 @@ export function TripWorkspace({ initialTrip }: TripWorkspaceProps) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {trip.invite_code && (
+              <button
+                type="button"
+                onClick={() => void handleShareInvite()}
+                title={copiedInvite ? "Invite link copied!" : "Share trip invite link"}
+                aria-label="Share invite link"
+                className="h-9 px-2.5 sm:px-3 rounded-xl inline-flex items-center gap-1.5 border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white active:scale-95 text-xs font-semibold transition"
+              >
+                {copiedInvite ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      Copied
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span className="hidden xs:inline sm:inline">Invite</span>
+                  </>
+                )}
+              </button>
+            )}
             <ThemeToggle />
             <div className="hidden sm:flex items-center gap-2">
               <button
@@ -768,6 +824,38 @@ export function TripWorkspace({ initialTrip }: TripWorkspaceProps) {
         {/* Group & Settings Tab */}
         {tab === "group" && (
           <section className="space-y-4">
+            {trip.invite_code && (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-50">
+                    <Link2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    Invite friends to this trip
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    No signup needed — friends tap the link, pick their name,
+                    and jump right in.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleShareInvite()}
+                  className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold px-3.5 py-2 shadow-xs transition"
+                >
+                  {copiedInvite ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      Copied link
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="w-3.5 h-3.5" />
+                      Share link
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
                 Trip members
@@ -794,11 +882,15 @@ export function TripWorkspace({ initialTrip }: TripWorkspaceProps) {
                         <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                           {m.name}
                         </span>
-                        {m.is_current_user && (
+                        {m.is_current_user ? (
                           <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                             You
                           </span>
-                        )}
+                        ) : m.user_id ? (
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                            Joined
+                          </span>
+                        ) : null}
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
                         {bal && (
@@ -885,7 +977,14 @@ export function TripWorkspace({ initialTrip }: TripWorkspaceProps) {
                 </select>
               </div>
               <div className="flex items-center justify-between gap-2 pt-2">
-                {confirmDeleteTrip ? (
+                {isGuest ? (
+                  <Link
+                    href={`/login?next=${encodeURIComponent(`/trips/${trip.id}`)}`}
+                    className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    Sign in to sync across devices
+                  </Link>
+                ) : confirmDeleteTrip ? (
                   <div className="inline-flex items-center gap-2">
                     <button
                       type="button"

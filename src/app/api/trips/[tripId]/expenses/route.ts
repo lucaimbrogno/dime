@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireApiAccess } from "@/lib/api-auth";
 import { getExchangeRate, toCents } from "@/lib/currency";
 import { getTripDetail, saveExpense } from "@/lib/trips-repo";
 import type { ReceiptItem, SplitType } from "@/lib/types";
@@ -29,9 +30,12 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ tripId: string }> },
 ) {
+  const auth = await requireApiAccess();
+  if (!auth.ok) return auth.response;
+
   try {
     const { tripId } = await context.params;
-    const trip = await getTripDetail(tripId);
+    const trip = await getTripDetail(tripId, auth.access);
     if (!trip) {
       return NextResponse.json({ error: "Trip not found" }, { status: 404 });
     }
@@ -65,6 +69,7 @@ export async function POST(
 
     const updated = await saveExpense({
       tripId,
+      access: auth.access,
       title: String(body.title ?? ""),
       category: String(body.category ?? "food"),
       amountCents,

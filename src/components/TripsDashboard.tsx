@@ -7,51 +7,98 @@ import {
   ArrowRightLeft,
   ChevronRight,
   Globe2,
+  LogOut,
   Plus,
   Receipt,
   Users,
 } from "lucide-react";
 import { formatMoney } from "@/lib/currency";
+import { createClient } from "@/lib/supabase/client";
 import type { TripSummary } from "@/lib/types";
 import { NewTripModal } from "./NewTripModal";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface TripsDashboardProps {
   initialTrips: TripSummary[];
+  user?: { id: string; email: string | null; name: string } | null;
+  authEnabled?: boolean;
 }
 
-export function TripsDashboard({ initialTrips }: TripsDashboardProps) {
+export function TripsDashboard({
+  initialTrips,
+  user,
+  authEnabled = false,
+}: TripsDashboardProps) {
   const router = useRouter();
   const [showNewTrip, setShowNewTrip] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const isGuest = authEnabled && !user;
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+      router.push("/login");
+      router.refresh();
+    } finally {
+      setSigningOut(false);
+    }
+  }
 
   return (
     <div className="min-h-screen pb-16">
       <header className="sticky top-0 z-20 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
         <div className="max-w-2xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 flex items-center justify-center text-white shadow-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 flex items-center justify-center text-white shadow-xs shrink-0">
               <ArrowRightLeft className="w-4 h-4 stroke-[2.25]" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 leading-tight">
                 Dime
               </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-                Split trips in any currency
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight truncate">
+                {user
+                  ? `Hi, ${user.name}`
+                  : isGuest
+                    ? "Guest · shared trips"
+                    : "Split trips in any currency"}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <ThemeToggle />
-            <button
-              type="button"
-              onClick={() => setShowNewTrip(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-sm font-semibold px-3.5 py-2 shadow-xs transition"
-            >
-              <Plus className="w-4 h-4" />
-              New trip
-            </button>
+            {user && (
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                disabled={signingOut}
+                title={`Sign out (${user.email ?? user.name})`}
+                aria-label="Sign out"
+                className="w-9 h-9 rounded-xl inline-flex items-center justify-center border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white active:scale-95 transition disabled:opacity-50"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
+            {isGuest ? (
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-sm font-semibold px-3.5 py-2 shadow-xs transition"
+              >
+                Sign in
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowNewTrip(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-sm font-semibold px-3.5 py-2 shadow-xs transition"
+              >
+                <Plus className="w-4 h-4" />
+                New trip
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -73,8 +120,8 @@ export function TripsDashboard({ initialTrips }: TripsDashboardProps) {
                 No trips yet
               </h3>
               <p className="text-sm text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
-                Start a trip, add your group, and log or scan receipts in any
-                currency.
+                Start a trip, share the invite link with friends, and scan or
+                split receipts in any currency.
               </p>
             </div>
             <button
@@ -165,6 +212,7 @@ export function TripsDashboard({ initialTrips }: TripsDashboardProps) {
 
       {showNewTrip && (
         <NewTripModal
+          defaultUserName={user?.name}
           onClose={() => setShowNewTrip(false)}
           onCreated={(created) => {
             setShowNewTrip(false);

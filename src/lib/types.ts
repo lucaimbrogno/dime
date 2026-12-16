@@ -25,6 +25,7 @@ export interface TripMember {
   trip_id: string;
   name: string;
   email: string | null;
+  user_id: string | null;
   is_current_user: boolean;
   created_at: string;
 }
@@ -102,6 +103,7 @@ export interface TripDetail {
   id: string;
   name: string;
   home_currency: string;
+  invite_code: string | null;
   created_at: string;
   members: TripMember[];
   expenses: Expense[];
@@ -109,6 +111,15 @@ export interface TripDetail {
   balances: MemberBalance[];
   suggestedTransfers: SuggestedTransfer[];
   totalSpentCents: number;
+}
+
+export interface TripInvitePreview {
+  tripId: string;
+  tripName: string;
+  homeCurrency: string;
+  memberCount: number;
+  alreadyJoined: boolean;
+  unclaimedMembers: Array<{ id: string; name: string }>;
 }
 
 export interface ReceiptScanResult {

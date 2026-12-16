@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireApiAccess } from "@/lib/api-auth";
 import { toCents } from "@/lib/currency";
 import { recordSettlement } from "@/lib/trips-repo";
 
@@ -8,6 +9,9 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ tripId: string }> },
 ) {
+  const auth = await requireApiAccess();
+  if (!auth.ok) return auth.response;
+
   try {
     const { tripId } = await context.params;
     const body = (await request.json()) as {
@@ -26,6 +30,7 @@ export async function POST(
 
     const trip = await recordSettlement({
       tripId,
+      access: auth.access,
       fromMemberId: String(body.fromMemberId ?? ""),
       toMemberId: String(body.toMemberId ?? ""),
       amountCents,

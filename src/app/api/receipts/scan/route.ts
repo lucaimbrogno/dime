@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireApiAccess } from "@/lib/api-auth";
 import { scanReceiptImage } from "@/lib/receipt-scanner";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,9 @@ const ALLOWED_TYPES = new Set([
 ]);
 
 export async function POST(request: Request) {
+  const auth = await requireApiAccess();
+  if (!auth.ok) return auth.response;
+
   try {
     const formData = await request.formData();
     const file = formData.get("image");

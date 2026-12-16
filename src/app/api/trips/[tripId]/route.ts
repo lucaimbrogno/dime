@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireApiAccess } from "@/lib/api-auth";
 import { deleteTrip, getTripDetail, updateTrip } from "@/lib/trips-repo";
 
 export const dynamic = "force-dynamic";
@@ -7,9 +8,12 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ tripId: string }> },
 ) {
+  const auth = await requireApiAccess();
+  if (!auth.ok) return auth.response;
+
   try {
     const { tripId } = await context.params;
-    const trip = await getTripDetail(tripId);
+    const trip = await getTripDetail(tripId, auth.access);
     if (!trip) {
       return NextResponse.json({ error: "Trip not found" }, { status: 404 });
     }
@@ -27,13 +31,16 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ tripId: string }> },
 ) {
+  const auth = await requireApiAccess();
+  if (!auth.ok) return auth.response;
+
   try {
     const { tripId } = await context.params;
     const body = (await request.json()) as {
       name?: string;
       homeCurrency?: string;
     };
-    const trip = await updateTrip(tripId, body);
+    const trip = await updateTrip(tripId, body, auth.access);
     if (!trip) {
       return NextResponse.json({ error: "Trip not found" }, { status: 404 });
     }
@@ -52,9 +59,12 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ tripId: string }> },
 ) {
+  const auth = await requireApiAccess({ requireAccount: true });
+  if (!auth.ok) return auth.response;
+
   try {
     const { tripId } = await context.params;
-    const deleted = await deleteTrip(tripId);
+    const deleted = await deleteTrip(tripId, auth.access);
     if (!deleted) {
       return NextResponse.json({ error: "Trip not found" }, { status: 404 });
     }

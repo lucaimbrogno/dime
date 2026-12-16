@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireApiAccess } from "@/lib/api-auth";
 import { getExchangeRate, toCents } from "@/lib/currency";
 import { deleteExpense, getTripDetail, saveExpense } from "@/lib/trips-repo";
 import type { ReceiptItem, SplitType } from "@/lib/types";
@@ -9,9 +10,12 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ tripId: string; expenseId: string }> },
 ) {
+  const auth = await requireApiAccess();
+  if (!auth.ok) return auth.response;
+
   try {
     const { tripId, expenseId } = await context.params;
-    const trip = await getTripDetail(tripId);
+    const trip = await getTripDetail(tripId, auth.access);
     if (!trip) {
       return NextResponse.json({ error: "Trip not found" }, { status: 404 });
     }
@@ -65,6 +69,7 @@ export async function PATCH(
     const updated = await saveExpense({
       tripId,
       expenseId,
+      access: auth.access,
       title: String(body.title ?? ""),
       category: String(body.category ?? "food"),
       amountCents,
@@ -93,9 +98,12 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ tripId: string; expenseId: string }> },
 ) {
+  const auth = await requireApiAccess();
+  if (!auth.ok) return auth.response;
+
   try {
     const { tripId, expenseId } = await context.params;
-    const trip = await deleteExpense(tripId, expenseId);
+    const trip = await deleteExpense(tripId, expenseId, auth.access);
     if (!trip) {
       return NextResponse.json({ error: "Trip not found" }, { status: 404 });
     }

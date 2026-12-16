@@ -6,14 +6,21 @@ import { CURRENCIES } from "@/lib/currency";
 import type { TripDetail } from "@/lib/types";
 
 interface NewTripModalProps {
+  defaultUserName?: string;
   onClose: () => void;
   onCreated: (trip: TripDetail) => void;
 }
 
-export function NewTripModal({ onClose, onCreated }: NewTripModalProps) {
+export function NewTripModal({
+  defaultUserName,
+  onClose,
+  onCreated,
+}: NewTripModalProps) {
   const [name, setName] = useState("");
   const [homeCurrency, setHomeCurrency] = useState("CAD");
-  const [members, setMembers] = useState<string[]>(["You"]);
+  const [members, setMembers] = useState<string[]>([
+    defaultUserName?.trim() || "You",
+  ]);
   const [memberInput, setMemberInput] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

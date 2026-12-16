@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import type { AccessContext } from "./api-auth";
 import { normalizeCurrency } from "./currency";
 import { sql, withTransaction } from "./db";
 import { calculateBalances, computeSplits, type SplitInput } from "./settlements";
@@ -11,6 +12,7 @@ import type {
   Settlement,
   SplitType,
   TripDetail,
+  TripInvitePreview,
   TripMember,
   TripSummary,
 } from "./types";
@@ -75,28 +77,133 @@ function safeJsonParse(text: string): unknown {
   }
 }
 
-export async function listTrips(): Promise<TripSummary[]> {
-  const trips = await sql<{
+function generateInviteCode(): string {
+  return randomBytes(6).toString("base64url");
+}
+
+function isScoped(access?: AccessContext): boolean {
+  if (!access) return false;
+  return Boolean(access.userId) || Object.keys(access.guestTrips).length > 0;
+}
+
+function applyCurrentUserFlag(
+  members: TripMember[],
+  tripId: string,
+  access?: AccessContext,
+): TripMember[] {
+  if (!access) return members;
+
+  if (access.userId && members.some((m) => m.user_id === access.userId)) {
+    return members.map((m) => ({
+      ...m,
+      is_current_user: m.user_id === access.userId,
+    }));
+  }
+
+  const guestMemberId = access.guestTrips[tripId];
+  if (guestMemberId && members.some((m) => m.id === guestMemberId)) {
+    return members.map((m) => ({
+      ...m,
+      is_current_user: m.id === guestMemberId,
+    }));
+  }
+
+  return members;
+}
+
+export async function hasTripAccess(
+  tripId: string,
+  access?: AccessContext,
+): Promise<boolean> {
+  if (!access) return true;
+  if (!isScoped(access)) return true;
+
+  if (access.userId) {
+    const rows = await sql<{ id: string }>(
+      "select id from trip_members where trip_id = $1 and user_id = $2 limit 1",
+      [tripId, access.userId],
+    );
+    if (rows.length > 0) return true;
+  }
+
+  const guestMemberId = access.guestTrips[tripId];
+  if (guestMemberId) {
+    const rows = await sql<{ id: string }>(
+      "select id from trip_members where trip_id = $1 and id = $2 limit 1",
+      [tripId, guestMemberId],
+    );
+    if (rows.length > 0) return true;
+  }
+
+  return false;
+}
+
+export async function listTrips(access?: AccessContext): Promise<TripSummary[]> {
+  const scoped = isScoped(access);
+  const userId = access?.userId;
+  const guestTripIds = access ? Object.keys(access.guestTrips) : [];
+
+  let trips: Array<{
     id: string;
     name: string;
     home_currency: string;
     created_at: string;
-  }>("select id, name, home_currency, created_at from trips order by created_at desc");
+  }>;
+
+  if (!scoped) {
+    trips = await sql(
+      "select id, name, home_currency, created_at from trips order by created_at desc",
+    );
+  } else if (userId && guestTripIds.length > 0) {
+    trips = await sql(
+      `select t.id, t.name, t.home_currency, t.created_at
+       from trips t
+       where exists (
+         select 1 from trip_members tm
+         where tm.trip_id = t.id and tm.user_id = $1
+       )
+       or t.id = any($2)
+       order by t.created_at desc`,
+      [userId, guestTripIds],
+    );
+  } else if (userId) {
+    trips = await sql(
+      `select t.id, t.name, t.home_currency, t.created_at
+       from trips t
+       where exists (
+         select 1 from trip_members tm
+         where tm.trip_id = t.id and tm.user_id = $1
+       )
+       order by t.created_at desc`,
+      [userId],
+    );
+  } else {
+    trips = await sql(
+      "select id, name, home_currency, created_at from trips where id = any($1) order by created_at desc",
+      [guestTripIds],
+    );
+  }
 
   if (trips.length === 0) return [];
 
+  const tripIds = trips.map((t) => t.id);
+
   const [members, expenses, splits, settlements] = await Promise.all([
     sql<TripMember>(
-      "select id, trip_id, name, email, is_current_user, created_at from trip_members order by created_at asc",
+      "select id, trip_id, name, email, user_id, is_current_user, created_at from trip_members where trip_id = any($1) order by created_at asc",
+      [tripIds],
     ),
     sql<Omit<Expense, "splits">>(
-      "select id, trip_id, title, category, amount_cents, currency, exchange_rate, converted_amount_cents, paid_by_member_id, split_type, expense_date, notes, receipt_items, created_at from expenses order by expense_date desc, created_at desc",
+      "select id, trip_id, title, category, amount_cents, currency, exchange_rate, converted_amount_cents, paid_by_member_id, split_type, expense_date, notes, receipt_items, created_at from expenses where trip_id = any($1) order by expense_date desc, created_at desc",
+      [tripIds],
     ),
     sql<ExpenseSplit>(
-      "select id, expense_id, member_id, amount_cents, converted_amount_cents, percentage from expense_splits",
+      "select es.id, es.expense_id, es.member_id, es.amount_cents, es.converted_amount_cents, es.percentage from expense_splits es join expenses e on e.id = es.expense_id where e.trip_id = any($1)",
+      [tripIds],
     ),
     sql<Settlement>(
-      "select id, trip_id, from_member_id, to_member_id, amount_cents, currency, payment_method, status, note, settled_at from settlements order by settled_at desc",
+      "select id, trip_id, from_member_id, to_member_id, amount_cents, currency, payment_method, status, note, settled_at from settlements where trip_id = any($1) order by settled_at desc",
+      [tripIds],
     ),
   ]);
 
@@ -107,53 +214,82 @@ export async function listTrips(): Promise<TripSummary[]> {
     splitsByExpense.set(s.expense_id, list);
   }
 
-  return trips.map((trip) => {
-    const tripMembers = members.filter((m) => m.trip_id === trip.id);
-    const tripExpenses: Expense[] = expenses
-      .filter((e) => e.trip_id === trip.id)
-      .map((e) => ({
-        ...e,
-        category: normalizeCategory(e.category),
-        receipt_items: parseReceiptItems(e.receipt_items),
-        splits: splitsByExpense.get(e.id) ?? [],
-      }));
-    const tripSettlements = settlements.filter((s) => s.trip_id === trip.id);
-    const { balances, suggestedTransfers, totalSpentCents } = calculateBalances(
-      tripMembers,
-      tripExpenses,
-      tripSettlements,
-    );
-    const currentUser = balances.find((b) => b.isCurrentUser) ?? balances[0];
+  return trips
+    .filter((trip) => {
+      if (!scoped) return true;
+      const tripMembers = members.filter((m) => m.trip_id === trip.id);
+      if (userId && tripMembers.some((m) => m.user_id === userId)) return true;
+      const guestMemberId = access?.guestTrips[trip.id];
+      return Boolean(
+        guestMemberId && tripMembers.some((m) => m.id === guestMemberId),
+      );
+    })
+    .map((trip) => {
+      const tripMembers = applyCurrentUserFlag(
+        members.filter((m) => m.trip_id === trip.id),
+        trip.id,
+        access,
+      );
+      const tripExpenses: Expense[] = expenses
+        .filter((e) => e.trip_id === trip.id)
+        .map((e) => ({
+          ...e,
+          category: normalizeCategory(e.category),
+          receipt_items: parseReceiptItems(e.receipt_items),
+          splits: splitsByExpense.get(e.id) ?? [],
+        }));
+      const tripSettlements = settlements.filter((s) => s.trip_id === trip.id);
+      const { balances, suggestedTransfers, totalSpentCents } =
+        calculateBalances(tripMembers, tripExpenses, tripSettlements);
+      const currentUser = balances.find((b) => b.isCurrentUser) ?? balances[0];
 
-    return {
-      id: trip.id,
-      name: trip.name,
-      home_currency: trip.home_currency,
-      created_at: String(trip.created_at),
-      member_count: tripMembers.length,
-      expense_count: tripExpenses.length,
-      total_spent_cents: totalSpentCents,
-      current_user_net_cents: currentUser?.netCents ?? 0,
-      unsettled_count: suggestedTransfers.length,
-    };
-  });
+      return {
+        id: trip.id,
+        name: trip.name,
+        home_currency: trip.home_currency,
+        created_at: String(trip.created_at),
+        member_count: tripMembers.length,
+        expense_count: tripExpenses.length,
+        total_spent_cents: totalSpentCents,
+        current_user_net_cents: currentUser?.netCents ?? 0,
+        unsettled_count: suggestedTransfers.length,
+      };
+    });
 }
 
-export async function getTripDetail(tripId: string): Promise<TripDetail | null> {
+export async function getTripDetail(
+  tripId: string,
+  access?: AccessContext,
+): Promise<TripDetail | null> {
+  if (!(await hasTripAccess(tripId, access))) {
+    return null;
+  }
+
   const rows = await sql<{
     id: string;
     name: string;
     home_currency: string;
+    invite_code: string | null;
     created_at: string;
-  }>("select id, name, home_currency, created_at from trips where id = $1", [
-    tripId,
-  ]);
+  }>(
+    "select id, name, home_currency, invite_code, created_at from trips where id = $1",
+    [tripId],
+  );
   if (rows.length === 0) return null;
   const trip = rows[0];
 
-  const [members, expenseRows, settlements] = await Promise.all([
+  let inviteCode = trip.invite_code;
+  if (!inviteCode) {
+    inviteCode = generateInviteCode();
+    await sql("update trips set invite_code = $1 where id = $2", [
+      inviteCode,
+      tripId,
+    ]);
+  }
+
+  const [rawMembers, expenseRows, settlements] = await Promise.all([
     sql<TripMember>(
-      "select id, trip_id, name, email, is_current_user, created_at from trip_members where trip_id = $1 order by is_current_user desc, created_at asc",
+      "select id, trip_id, name, email, user_id, is_current_user, created_at from trip_members where trip_id = $1 order by created_at asc",
       [tripId],
     ),
     sql<Omit<Expense, "splits">>(
@@ -165,6 +301,11 @@ export async function getTripDetail(tripId: string): Promise<TripDetail | null> 
       [tripId],
     ),
   ]);
+
+  const members = applyCurrentUserFlag(rawMembers, tripId, access).sort(
+    (a, b) =>
+      a.is_current_user === b.is_current_user ? 0 : a.is_current_user ? -1 : 1,
+  );
 
   const splitRows =
     expenseRows.length > 0
@@ -198,6 +339,7 @@ export async function getTripDetail(tripId: string): Promise<TripDetail | null> 
     id: trip.id,
     name: trip.name,
     home_currency: trip.home_currency,
+    invite_code: inviteCode,
     created_at: String(trip.created_at),
     members,
     expenses,
@@ -212,6 +354,7 @@ export async function createTrip(input: {
   name: string;
   homeCurrency: string;
   members: string[];
+  user?: { id: string; email: string | null; name: string } | null;
 }): Promise<TripDetail> {
   const name = input.name.trim().slice(0, 80);
   if (!name) throw new Error("Trip name is required");
@@ -221,37 +364,184 @@ export async function createTrip(input: {
     .map((m) => m.trim().slice(0, 50))
     .filter(Boolean);
   if (cleanMembers.length === 0) {
-    cleanMembers.push("You");
+    cleanMembers.push(input.user?.name || "You");
   }
 
   const tripId = `trip-${randomUUID().slice(0, 12)}`;
+  const inviteCode = generateInviteCode();
+  const creatorId = input.user?.id ?? "local";
 
   await withTransaction(async (q) => {
     await q(
-      "insert into trips (id, name, home_currency, created_by) values ($1, $2, $3, $4)",
-      [tripId, name, homeCurrency, "local"],
+      "insert into trips (id, name, home_currency, created_by, invite_code) values ($1, $2, $3, $4, $5)",
+      [tripId, name, homeCurrency, creatorId, inviteCode],
     );
     for (let i = 0; i < cleanMembers.length; i++) {
+      const isCreator = i === 0;
+      const memberName =
+        isCreator &&
+        input.user?.name &&
+        cleanMembers[i].toLowerCase() === "you"
+          ? input.user.name
+          : cleanMembers[i];
       await q(
-        "insert into trip_members (id, trip_id, name, is_current_user) values ($1, $2, $3, $4)",
-        [`mem-${randomUUID().slice(0, 12)}`, tripId, cleanMembers[i], i === 0],
+        "insert into trip_members (id, trip_id, name, email, user_id, is_current_user) values ($1, $2, $3, $4, $5, $6)",
+        [
+          `mem-${randomUUID().slice(0, 12)}`,
+          tripId,
+          memberName,
+          isCreator ? input.user?.email ?? null : null,
+          isCreator ? input.user?.id ?? null : null,
+          isCreator,
+        ],
       );
     }
   });
 
-  const created = await getTripDetail(tripId);
+  const created = await getTripDetail(
+    tripId,
+    input.user ? { userId: input.user.id, guestTrips: {} } : undefined,
+  );
   if (!created) throw new Error("Failed to load created trip");
   return created;
+}
+
+export async function getTripInvitePreview(
+  inviteCode: string,
+  access?: AccessContext,
+): Promise<TripInvitePreview | null> {
+  const code = inviteCode.trim();
+  if (!code) return null;
+
+  const trips = await sql<{
+    id: string;
+    name: string;
+    home_currency: string;
+  }>(
+    "select id, name, home_currency from trips where invite_code = $1 limit 1",
+    [code],
+  );
+  if (trips.length === 0) return null;
+  const trip = trips[0];
+
+  const members = await sql<{
+    id: string;
+    name: string;
+    user_id: string | null;
+  }>(
+    "select id, name, user_id from trip_members where trip_id = $1 order by created_at asc",
+    [trip.id],
+  );
+
+  const guestMemberId = access?.guestTrips[trip.id];
+  const alreadyJoined = Boolean(
+    (access?.userId && members.some((m) => m.user_id === access.userId)) ||
+      (guestMemberId && members.some((m) => m.id === guestMemberId)),
+  );
+  const unclaimedMembers = members
+    .filter((m) => !m.user_id)
+    .map((m) => ({ id: m.id, name: m.name }));
+
+  return {
+    tripId: trip.id,
+    tripName: trip.name,
+    homeCurrency: trip.home_currency,
+    memberCount: members.length,
+    alreadyJoined,
+    unclaimedMembers,
+  };
+}
+
+export async function joinTripByInvite(input: {
+  inviteCode: string;
+  user?: { id: string; email: string | null; name: string } | null;
+  claimMemberId?: string | null;
+  displayName?: string | null;
+}): Promise<{ tripId: string; memberId: string }> {
+  const code = input.inviteCode.trim();
+  if (!code) throw new Error("Invalid invite link");
+
+  const trips = await sql<{ id: string }>(
+    "select id from trips where invite_code = $1 limit 1",
+    [code],
+  );
+  if (trips.length === 0) throw new Error("Invite link not found");
+  const tripId = trips[0].id;
+
+  if (input.user) {
+    const existing = await sql<{ id: string }>(
+      "select id from trip_members where trip_id = $1 and user_id = $2 limit 1",
+      [tripId, input.user.id],
+    );
+    if (existing.length > 0) {
+      return { tripId, memberId: existing[0].id };
+    }
+  }
+
+  if (input.claimMemberId) {
+    if (input.user) {
+      const claimed = await sql<{ id: string }>(
+        `update trip_members
+         set user_id = $1, email = coalesce(email, $2)
+         where id = $3 and trip_id = $4 and user_id is null
+         returning id`,
+        [input.user.id, input.user.email, input.claimMemberId, tripId],
+      );
+      if (claimed.length === 0) {
+        throw new Error(
+          "That spot was already claimed — try joining as a new person.",
+        );
+      }
+      return { tripId, memberId: claimed[0].id };
+    }
+
+    const found = await sql<{ id: string }>(
+      "select id from trip_members where id = $1 and trip_id = $2 and user_id is null limit 1",
+      [input.claimMemberId, tripId],
+    );
+    if (found.length === 0) {
+      throw new Error(
+        "That spot already belongs to an account — try joining as a new person.",
+      );
+    }
+    return { tripId, memberId: found[0].id };
+  }
+
+  const name = (input.displayName?.trim() || input.user?.name || "").slice(
+    0,
+    50,
+  );
+  if (!name) {
+    throw new Error("Enter your name to join this trip");
+  }
+
+  const memberId = `mem-${randomUUID().slice(0, 12)}`;
+  await sql(
+    "insert into trip_members (id, trip_id, name, email, user_id, is_current_user) values ($1, $2, $3, $4, $5, false)",
+    [
+      memberId,
+      tripId,
+      name,
+      input.user?.email ?? null,
+      input.user?.id ?? null,
+    ],
+  );
+
+  return { tripId, memberId };
 }
 
 export async function updateTrip(
   tripId: string,
   input: { name?: string; homeCurrency?: string },
+  access?: AccessContext,
 ): Promise<TripDetail | null> {
-  const existing = await sql<{ id: string; name: string; home_currency: string }>(
-    "select id, name, home_currency from trips where id = $1",
-    [tripId],
-  );
+  if (!(await hasTripAccess(tripId, access))) return null;
+
+  const existing = await sql<{
+    id: string;
+    name: string;
+    home_currency: string;
+  }>("select id, name, home_currency from trips where id = $1", [tripId]);
   if (existing.length === 0) return null;
 
   const nextName =
@@ -271,10 +561,15 @@ export async function updateTrip(
     tripId,
   ]);
 
-  return getTripDetail(tripId);
+  return getTripDetail(tripId, access);
 }
 
-export async function deleteTrip(tripId: string): Promise<boolean> {
+export async function deleteTrip(
+  tripId: string,
+  access?: AccessContext,
+): Promise<boolean> {
+  if (!(await hasTripAccess(tripId, access))) return false;
+
   return withTransaction(async (q) => {
     await q("delete from settlements where trip_id = $1", [tripId]);
     await q("delete from expenses where trip_id = $1", [tripId]);
@@ -290,7 +585,12 @@ export async function addTripMember(
   tripId: string,
   nameInput: string,
   emailInput?: string,
+  access?: AccessContext,
 ): Promise<TripMember> {
+  if (!(await hasTripAccess(tripId, access))) {
+    throw new Error("Trip not found");
+  }
+
   const name = nameInput.trim().slice(0, 50);
   if (!name) throw new Error("Member name is required");
   const email = emailInput?.trim().slice(0, 120) || null;
@@ -302,7 +602,7 @@ export async function addTripMember(
 
   const id = `mem-${randomUUID().slice(0, 12)}`;
   const rows = await sql<TripMember>(
-    "insert into trip_members (id, trip_id, name, email, is_current_user) values ($1, $2, $3, $4, false) returning id, trip_id, name, email, is_current_user, created_at",
+    "insert into trip_members (id, trip_id, name, email, user_id, is_current_user) values ($1, $2, $3, $4, null, false) returning id, trip_id, name, email, user_id, is_current_user, created_at",
     [id, tripId, name, email],
   );
   return rows[0];
@@ -311,7 +611,12 @@ export async function addTripMember(
 export async function removeTripMember(
   tripId: string,
   memberId: string,
+  access?: AccessContext,
 ): Promise<void> {
+  if (!(await hasTripAccess(tripId, access))) {
+    throw new Error("Trip not found");
+  }
+
   const [paid, split, settled] = await Promise.all([
     sql<{ c: string }>(
       "select count(*)::text as c from expenses where trip_id = $1 and paid_by_member_id = $2",
@@ -347,6 +652,7 @@ export async function removeTripMember(
 export async function saveExpense(input: {
   tripId: string;
   expenseId?: string;
+  access?: AccessContext;
   title: string;
   category: string;
   amountCents: number;
@@ -359,6 +665,10 @@ export async function saveExpense(input: {
   receiptItems?: ReceiptItem[] | null;
   splits: SplitInput[];
 }): Promise<TripDetail> {
+  if (!(await hasTripAccess(input.tripId, input.access))) {
+    throw new Error("Trip not found");
+  }
+
   const title = input.title.trim().slice(0, 120);
   if (!title) throw new Error("Expense title is required");
 
@@ -478,7 +788,7 @@ export async function saveExpense(input: {
     }
   });
 
-  const updated = await getTripDetail(input.tripId);
+  const updated = await getTripDetail(input.tripId, input.access);
   if (!updated) throw new Error("Failed to reload trip");
   return updated;
 }
@@ -486,22 +796,30 @@ export async function saveExpense(input: {
 export async function deleteExpense(
   tripId: string,
   expenseId: string,
+  access?: AccessContext,
 ): Promise<TripDetail | null> {
+  if (!(await hasTripAccess(tripId, access))) return null;
+
   await sql("delete from expenses where id = $1 and trip_id = $2", [
     expenseId,
     tripId,
   ]);
-  return getTripDetail(tripId);
+  return getTripDetail(tripId, access);
 }
 
 export async function recordSettlement(input: {
   tripId: string;
+  access?: AccessContext;
   fromMemberId: string;
   toMemberId: string;
   amountCents: number;
   paymentMethod?: string;
   note?: string;
 }): Promise<TripDetail> {
+  if (!(await hasTripAccess(input.tripId, input.access))) {
+    throw new Error("Trip not found");
+  }
+
   if (input.fromMemberId === input.toMemberId) {
     throw new Error("Payer and recipient must be different people");
   }
@@ -540,7 +858,7 @@ export async function recordSettlement(input: {
     ],
   );
 
-  const detail = await getTripDetail(input.tripId);
+  const detail = await getTripDetail(input.tripId, input.access);
   if (!detail) throw new Error("Failed to reload trip");
   return detail;
 }
@@ -548,10 +866,13 @@ export async function recordSettlement(input: {
 export async function deleteSettlement(
   tripId: string,
   settlementId: string,
+  access?: AccessContext,
 ): Promise<TripDetail | null> {
+  if (!(await hasTripAccess(tripId, access))) return null;
+
   await sql("delete from settlements where id = $1 and trip_id = $2", [
     settlementId,
     tripId,
   ]);
-  return getTripDetail(tripId);
+  return getTripDetail(tripId, access);
 }
