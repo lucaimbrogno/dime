@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowRight, CheckCircle2, Loader2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeftRight, Check, Loader2, Sparkles, X } from "lucide-react";
 import { fromCents, toCents } from "@/lib/currency";
 import type { PaymentMethod, SuggestedTransfer, TripDetail } from "@/lib/types";
 
@@ -12,16 +12,10 @@ interface SettleModalProps {
   onSettled: (trip: TripDetail) => void;
 }
 
-const METHODS: Array<{
-  id: PaymentMethod;
-  label: string;
-  soon?: boolean;
-}> = [
-  { id: "etransfer", label: "Interac e-Transfer" },
+const ACTIVE_METHODS: Array<{ id: PaymentMethod; label: string }> = [
+  { id: "etransfer", label: "e-Transfer" },
   { id: "cash", label: "Cash" },
-  { id: "manual", label: "Mark as paid" },
-  { id: "wealthsimple", label: "Wealthsimple Auto-Pay", soon: true },
-  { id: "cashapp", label: "Cash App", soon: true },
+  { id: "manual", label: "Mark paid" },
 ];
 
 export function SettleModal({
@@ -43,6 +37,19 @@ export function SettleModal({
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  function swapDirection() {
+    setFromId(toId);
+    setToId(fromId);
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -83,36 +90,49 @@ export function SettleModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-[2px] p-0 sm:p-4">
-      <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-          <h2 className="text-lg font-semibold text-slate-900">Settle up</h2>
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <div className="sm:hidden flex justify-center pt-2.5">
+          <div className="w-10 h-1 rounded-full bg-slate-200 dark:bg-slate-700" />
+        </div>
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">
+            Settle up
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            className="p-2 -mr-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
             aria-label="Close"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          className="p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 space-y-4"
+        >
           {error && (
-            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-sm text-rose-700">
+            <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 px-3.5 py-2.5 text-sm text-rose-700 dark:text-rose-300">
               {error}
             </div>
           )}
 
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
             <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                 From
               </label>
               <select
                 value={fromId}
                 onChange={(e) => setFromId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-sm font-medium text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 px-3 py-2.5 text-base sm:text-sm font-medium text-slate-900 dark:text-slate-50 focus:bg-white dark:focus:bg-slate-800 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 focus:outline-none transition"
               >
                 {trip.members.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -121,15 +141,23 @@ export function SettleModal({
                 ))}
               </select>
             </div>
-            <ArrowRight className="w-4 h-4 text-slate-400 mt-5" />
+            <button
+              type="button"
+              onClick={swapDirection}
+              title="Swap payer and recipient"
+              aria-label="Swap payer and recipient"
+              className="mb-1 p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+            >
+              <ArrowLeftRight className="w-4 h-4" />
+            </button>
             <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                 To
               </label>
               <select
                 value={toId}
                 onChange={(e) => setToId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-sm font-medium text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 px-3 py-2.5 text-base sm:text-sm font-medium text-slate-900 dark:text-slate-50 focus:bg-white dark:focus:bg-slate-800 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 focus:outline-none transition"
               >
                 {trip.members.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -141,7 +169,7 @@ export function SettleModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
               Amount ({trip.home_currency})
             </label>
             <input
@@ -152,45 +180,43 @@ export function SettleModal({
               value={amountStr}
               onChange={(e) => setAmountStr(e.target.value)}
               placeholder="0.00"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-lg font-semibold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 px-3.5 py-3 text-xl font-bold tabular-nums text-slate-900 dark:text-slate-50 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 focus:outline-none transition"
               required
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1.5">
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">
               Payment method
             </label>
-            <div className="space-y-1.5">
-              {METHODS.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  disabled={m.soon}
-                  onClick={() => setMethod(m.id)}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-sm transition ${
-                    m.soon
-                      ? "border-slate-100 bg-slate-50 text-slate-400 cursor-not-allowed"
-                      : method === m.id
-                        ? "border-emerald-500 bg-emerald-50/60 text-emerald-900 font-medium"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  <span>{m.label}</span>
-                  {m.soon ? (
-                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-500">
-                      Coming soon
-                    </span>
-                  ) : method === m.id ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  ) : null}
-                </button>
-              ))}
+            <div className="grid grid-cols-3 gap-2">
+              {ACTIVE_METHODS.map((m) => {
+                const active = method === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMethod(m.id)}
+                    className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-semibold transition ${
+                      active
+                        ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
+                        : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    }`}
+                  >
+                    {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    <span className="truncate">{m.label}</span>
+                  </button>
+                );
+              })}
             </div>
+            <p className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500 pt-0.5">
+              <Sparkles className="w-3 h-3 shrink-0" />
+              Wealthsimple &amp; Cash App auto-pay coming soon
+            </p>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
               Note (optional)
             </label>
             <input
@@ -198,7 +224,7 @@ export function SettleModal({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="e.g. Sent via e-Transfer"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2 text-sm text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 px-3.5 py-2.5 text-base sm:text-sm text-slate-900 dark:text-slate-50 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 focus:outline-none transition"
             />
           </div>
 
@@ -206,14 +232,14 @@ export function SettleModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 rounded-xl border border-slate-200 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 py-3 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 py-3 text-sm font-semibold text-white shadow-xs transition inline-flex items-center justify-center gap-2"
+              className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60 py-3 text-sm font-semibold text-white shadow-xs transition inline-flex items-center justify-center gap-2"
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               Record payment

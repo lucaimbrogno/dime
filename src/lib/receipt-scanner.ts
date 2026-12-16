@@ -157,6 +157,6 @@ function buildSampleScan(
           { name: "Main Dishes x2", amount: 36.0 },
           { name: "Drinks", amount: 14.5 },
         ],
-    notes: "Sample scan result — add OPENAI_API_KEY in App Secrets for live AI receipt reading.",
+    notes: "Sample scan result — add OPENAI_API_KEY to enable live AI receipt reading.",
   };
 }
