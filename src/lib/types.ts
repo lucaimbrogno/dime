@@ -1,0 +1,126 @@
+export type SplitType = "equal" | "exact" | "percentage";
+
+export type ExpenseCategory =
+  | "food"
+  | "lodging"
+  | "transport"
+  | "activities"
+  | "groceries"
+  | "other";
+
+export type PaymentMethod =
+  | "manual"
+  | "etransfer"
+  | "cash"
+  | "wealthsimple"
+  | "cashapp";
+
+export interface ReceiptItem {
+  name: string;
+  amount: number;
+}
+
+export interface TripMember {
+  id: string;
+  trip_id: string;
+  name: string;
+  email: string | null;
+  is_current_user: boolean;
+  created_at: string;
+}
+
+export interface ExpenseSplit {
+  id: string;
+  expense_id: string;
+  member_id: string;
+  amount_cents: number;
+  converted_amount_cents: number;
+  percentage: number | null;
+}
+
+export interface Expense {
+  id: string;
+  trip_id: string;
+  title: string;
+  category: ExpenseCategory;
+  amount_cents: number;
+  currency: string;
+  exchange_rate: number;
+  converted_amount_cents: number;
+  paid_by_member_id: string;
+  split_type: SplitType;
+  expense_date: string;
+  notes: string | null;
+  receipt_items: ReceiptItem[] | null;
+  created_at: string;
+  splits: ExpenseSplit[];
+}
+
+export interface Settlement {
+  id: string;
+  trip_id: string;
+  from_member_id: string;
+  to_member_id: string;
+  amount_cents: number;
+  currency: string;
+  payment_method: PaymentMethod;
+  status: string;
+  note: string | null;
+  settled_at: string;
+}
+
+export interface MemberBalance {
+  memberId: string;
+  name: string;
+  isCurrentUser: boolean;
+  paidCents: number;
+  owedCents: number;
+  netCents: number;
+}
+
+export interface SuggestedTransfer {
+  fromMemberId: string;
+  fromName: string;
+  toMemberId: string;
+  toName: string;
+  amountCents: number;
+}
+
+export interface TripSummary {
+  id: string;
+  name: string;
+  home_currency: string;
+  created_at: string;
+  member_count: number;
+  expense_count: number;
+  total_spent_cents: number;
+  current_user_net_cents: number;
+  unsettled_count: number;
+}
+
+export interface TripDetail {
+  id: string;
+  name: string;
+  home_currency: string;
+  created_at: string;
+  members: TripMember[];
+  expenses: Expense[];
+  settlements: Settlement[];
+  balances: MemberBalance[];
+  suggestedTransfers: SuggestedTransfer[];
+  totalSpentCents: number;
+}
+
+export interface ReceiptScanResult {
+  mode: "live" | "sample";
+  merchant: string;
+  date: string;
+  currency: string;
+  total: number;
+  subtotal: number | null;
+  tax: number | null;
+  tip: number | null;
+  category: ExpenseCategory;
+  items: ReceiptItem[];
+  notes: string;
+}
