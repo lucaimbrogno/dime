@@ -1,4 +1,4 @@
-const CACHE_NAME = "dime-pwa-v1";
+const CACHE_NAME = "dime-pwa-v2";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/icon.svg",
@@ -41,7 +41,6 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/")) return;
   if (url.pathname.startsWith("/_next/webpack-hmr")) return;
 
-  // Navigation requests: network first so trip balances are always fresh, fallback to cache if offline
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
@@ -52,12 +51,13 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match("/"))),
+        .catch(() =>
+          caches.match(request).then((cached) => cached || caches.match("/")),
+        ),
     );
     return;
   }
 
-  // Static PWA assets & Next static bundles: stale-while-revalidate
   if (
     STATIC_ASSETS.includes(url.pathname) ||
     url.pathname.startsWith("/_next/static/")
@@ -77,4 +77,53 @@ self.addEventListener("fetch", (event) => {
       }),
     );
   }
+});
+
+self.addEventListener("push", (event) => {
+  let payload = { title: "Dime", body: "New trip activity", url: "/" };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = {
+        title: parsed.title || "Dime",
+        body: parsed.body || "New trip activity",
+        url: parsed.url || "/",
+      };
+    }
+  } catch {
+    if (event.data) {
+      payload.body = event.data.text();
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      data: { url: payload.url },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl =
+    (event.notification.data && event.notification.data.url) || "/";
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clients) => {
+        for (const client of clients) {
+          if ("focus" in client) {
+            client.navigate(targetUrl);
+            return client.focus();
+          }
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+      }),
+  );
 });

@@ -242,3 +242,57 @@ export function simplifyDebts(balances: MemberBalance[]): SuggestedTransfer[] {
 
   return transfers;
 }
+
+export interface ItemizedSplitResult {
+  memberId: string;
+  subtotalCents: number;
+  extraCents: number;
+  totalCents: number;
+}
+
+/**
+ * Splits receipt line items across assigned members and distributes any
+ * difference between item subtotal and final total (tax, tip, discounts)
+ * proportionally to each member's item subtotal, summing to exact totalCents.
+ */
+export function computeItemizedSplits(params: {
+  items: Array<{ amountCents: number; assignedMemberIds: string[] }>;
+  totalAmountCents: number;
+  memberOrder: string[];
+}): ItemizedSplitResult[] {
+  const { items, totalAmountCents, memberOrder } = params;
+  if (!Number.isInteger(totalAmountCents) || totalAmountCents <= 0) return [];
+
+  const validSet = new Set(memberOrder);
+  const subtotals = new Map<string, number>();
+
+  for (const item of items) {
+    if (!Number.isInteger(item.amountCents) || item.amountCents <= 0) continue;
+    const assigned = item.assignedMemberIds.filter((id) => validSet.has(id));
+    if (assigned.length === 0) continue;
+    const shares = distributeCents(
+      item.amountCents,
+      assigned.map(() => 1),
+    );
+    assigned.forEach((memberId, idx) => {
+      subtotals.set(memberId, (subtotals.get(memberId) ?? 0) + shares[idx]);
+    });
+  }
+
+  const activeMembers = memberOrder.filter((id) => (subtotals.get(id) ?? 0) > 0);
+  if (activeMembers.length === 0) return [];
+
+  const weights = activeMembers.map((id) => subtotals.get(id) ?? 0);
+  const totals = distributeCents(totalAmountCents, weights);
+
+  return activeMembers.map((memberId, idx) => {
+    const subtotalCents = weights[idx];
+    const totalCents = totals[idx];
+    return {
+      memberId,
+      subtotalCents,
+      extraCents: totalCents - subtotalCents,
+      totalCents,
+    };
+  });
+}

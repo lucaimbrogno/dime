@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import { TripsDashboard } from "@/components/TripsDashboard";
 import { getPageAccess } from "@/lib/api-auth";
-import { listTrips } from "@/lib/trips-repo";
+import { getUserProfile } from "@/lib/profile-repo";
+import { listDashboardData } from "@/lib/trips-repo";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,10 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  const trips = await listTrips(authEnabled ? access : undefined);
+  const [{ trips, friends }, profile] = await Promise.all([
+    listDashboardData(authEnabled ? access : undefined),
+    user ? getUserProfile(user) : Promise.resolve(null),
+  ]);
 
   if (authEnabled && !user && trips.length === 0) {
     redirect("/login");
@@ -22,7 +26,8 @@ export default async function HomePage() {
   return (
     <TripsDashboard
       initialTrips={trips}
-      user={user}
+      initialFriends={friends}
+      profile={profile}
       authEnabled={authEnabled}
     />
   );

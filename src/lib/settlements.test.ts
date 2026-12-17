@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateBalances,
+  computeItemizedSplits,
   computeSplits,
   distributeCents,
   simplifyDebts,
@@ -171,5 +172,34 @@ describe("calculateBalances & simplifyDebts", () => {
     const totalPaid = transfers.reduce((s, t) => s + t.amountCents, 0);
     expect(totalPaid).toBe(15000);
     expect(transfers.length).toBeLessThanOrEqual(3);
+  });
+});
+
+describe("computeItemizedSplits", () => {
+  it("splits shared items evenly and distributes tax & tip proportionally", () => {
+    const result = computeItemizedSplits({
+      items: [
+        { amountCents: 5000, assignedMemberIds: ["alex"] },
+        { amountCents: 2500, assignedMemberIds: ["maya"] },
+        { amountCents: 1000, assignedMemberIds: ["alex", "maya"] },
+      ],
+      totalAmountCents: 10200,
+      memberOrder: ["alex", "maya", "sam"],
+    });
+
+    expect(result).toEqual([
+      { memberId: "alex", subtotalCents: 5500, extraCents: 1100, totalCents: 6600 },
+      { memberId: "maya", subtotalCents: 3000, extraCents: 600, totalCents: 3600 },
+    ]);
+    expect(result.reduce((s, r) => s + r.totalCents, 0)).toBe(10200);
+  });
+
+  it("handles uneven penny rounding cleanly across 3 people", () => {
+    const result = computeItemizedSplits({
+      items: [{ amountCents: 1000, assignedMemberIds: ["a", "b", "c"] }],
+      totalAmountCents: 1150,
+      memberOrder: ["a", "b", "c"],
+    });
+    expect(result.reduce((s, r) => s + r.totalCents, 0)).toBe(1150);
   });
 });

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiAccess } from "@/lib/api-auth";
-import { toCents } from "@/lib/currency";
+import { formatMoney, toCents } from "@/lib/currency";
+import { notifyTripMembers } from "@/lib/push";
 import { recordSettlement } from "@/lib/trips-repo";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +37,21 @@ export async function POST(
       amountCents,
       paymentMethod: body.paymentMethod,
       note: body.note,
+    });
+
+    const fromName =
+      trip.members.find((m) => m.id === String(body.fromMemberId ?? ""))
+        ?.name ?? "Someone";
+    const toName =
+      trip.members.find((m) => m.id === String(body.toMemberId ?? ""))?.name ??
+      "someone";
+    void notifyTripMembers({
+      tripId,
+      excludeUserId: auth.user?.id,
+      excludeGuestMemberId: auth.access.guestTrips[tripId],
+      title: trip.name,
+      body: `${fromName} settled ${formatMoney(amountCents, trip.home_currency)} with ${toName}`,
+      url: `/trips/${tripId}`,
     });
 
     return NextResponse.json(

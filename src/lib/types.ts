@@ -15,9 +15,26 @@ export type PaymentMethod =
   | "wealthsimple"
   | "cashapp";
 
+export interface PaymentHandles {
+  etransferEmail: string | null;
+  wealthsimpleHandle: string | null;
+  cashappTag: string | null;
+  venmoHandle: string | null;
+}
+
+export interface UserProfile {
+  userId: string;
+  email: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+  defaultCurrency: string;
+  paymentHandles: PaymentHandles;
+}
+
 export interface ReceiptItem {
   name: string;
   amount: number;
+  assignedMemberIds?: string[];
 }
 
 export interface TripMember {
@@ -28,6 +45,8 @@ export interface TripMember {
   user_id: string | null;
   is_current_user: boolean;
   created_at: string;
+  avatar_url?: string | null;
+  payment_handles?: PaymentHandles | null;
 }
 
 export interface ExpenseSplit {
@@ -97,6 +116,23 @@ export interface TripSummary {
   total_spent_cents: number;
   current_user_net_cents: number;
   unsettled_count: number;
+}
+
+export interface FriendTripBreakdown {
+  tripId: string;
+  tripName: string;
+  currency: string;
+  /** Positive means this friend owes you; negative means you owe this friend */
+  netCents: number;
+}
+
+export interface FriendSummary {
+  key: string;
+  name: string;
+  avatarUrl: string | null;
+  tripCount: number;
+  balancesByCurrency: Array<{ currency: string; netCents: number }>;
+  trips: FriendTripBreakdown[];
 }
 
 export interface TripDetail {

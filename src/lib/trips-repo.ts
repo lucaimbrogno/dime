@@ -2,11 +2,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { AccessContext } from "./api-auth";
 import { normalizeCurrency } from "./currency";
 import { sql, withTransaction } from "./db";
+import { rowToPaymentHandles } from "./profile-repo";
 import { calculateBalances, computeSplits, type SplitInput } from "./settlements";
 import type {
   Expense,
   ExpenseCategory,
   ExpenseSplit,
+  FriendSummary,
   PaymentMethod,
   ReceiptItem,
   Settlement,
@@ -54,7 +56,13 @@ function parseReceiptItems(raw: unknown): ReceiptItem[] | null {
   if (!Array.isArray(arr)) return null;
   const cleaned = arr
     .filter(
-      (item): item is { name: string; amount: number } =>
+      (
+        item,
+      ): item is {
+        name: string;
+        amount: number;
+        assignedMemberIds?: unknown;
+      } =>
         Boolean(item) &&
         typeof item === "object" &&
         typeof (item as Record<string, unknown>).name === "string" &&
@@ -62,10 +70,20 @@ function parseReceiptItems(raw: unknown): ReceiptItem[] | null {
         Number.isFinite((item as Record<string, unknown>).amount),
     )
     .slice(0, 50)
-    .map((item) => ({
-      name: item.name.trim().slice(0, 120),
-      amount: Number(item.amount),
-    }));
+    .map((item) => {
+      const assigned = Array.isArray(item.assignedMemberIds)
+        ? item.assignedMemberIds
+            .filter((x): x is string => typeof x === "string" && x.length > 0)
+            .slice(0, 30)
+        : undefined;
+      return {
+        name: item.name.trim().slice(0, 120),
+        amount: Number(item.amount),
+        ...(assigned && assigned.length > 0
+          ? { assignedMemberIds: assigned }
+          : {}),
+      };
+    });
   return cleaned.length > 0 ? cleaned : null;
 }
 
@@ -138,7 +156,9 @@ export async function hasTripAccess(
   return false;
 }
 
-export async function listTrips(access?: AccessContext): Promise<TripSummary[]> {
+export async function listDashboardData(
+  access?: AccessContext,
+): Promise<{ trips: TripSummary[]; friends: FriendSummary[] }> {
   const scoped = isScoped(access);
   const userId = access?.userId;
   const guestTripIds = access ? Object.keys(access.guestTrips) : [];
@@ -184,13 +204,22 @@ export async function listTrips(access?: AccessContext): Promise<TripSummary[]> 
     );
   }
 
-  if (trips.length === 0) return [];
+  if (trips.length === 0) return { trips: [], friends: [] };
 
   const tripIds = trips.map((t) => t.id);
 
-  const [members, expenses, splits, settlements] = await Promise.all([
-    sql<TripMember>(
-      "select id, trip_id, name, email, user_id, is_current_user, created_at from trip_members where trip_id = any($1) order by created_at asc",
+  const [memberRows, expenses, splits, settlements] = await Promise.all([
+    sql<
+      TripMember & {
+        profile_avatar_url: string | null;
+      }
+    >(
+      `select tm.id, tm.trip_id, tm.name, tm.email, tm.user_id, tm.is_current_user, tm.created_at,
+              up.avatar_url as profile_avatar_url
+       from trip_members tm
+       left join user_profiles up on up.user_id = tm.user_id
+       where tm.trip_id = any($1)
+       order by tm.created_at asc`,
       [tripIds],
     ),
     sql<Omit<Expense, "splits">>(
@@ -207,6 +236,17 @@ export async function listTrips(access?: AccessContext): Promise<TripSummary[]> 
     ),
   ]);
 
+  const members: TripMember[] = memberRows.map((r) => ({
+    id: r.id,
+    trip_id: r.trip_id,
+    name: r.name,
+    email: r.email,
+    user_id: r.user_id,
+    is_current_user: r.is_current_user,
+    created_at: r.created_at,
+    avatar_url: r.profile_avatar_url ?? null,
+  }));
+
   const splitsByExpense = new Map<string, ExpenseSplit[]>();
   for (const s of splits) {
     const list = splitsByExpense.get(s.expense_id) ?? [];
@@ -214,7 +254,24 @@ export async function listTrips(access?: AccessContext): Promise<TripSummary[]> 
     splitsByExpense.set(s.expense_id, list);
   }
 
-  return trips
+  const friendMap = new Map<
+    string,
+    {
+      key: string;
+      name: string;
+      avatarUrl: string | null;
+      tripIds: Set<string>;
+      currencyTotals: Map<string, number>;
+      trips: Array<{
+        tripId: string;
+        tripName: string;
+        currency: string;
+        netCents: number;
+      }>;
+    }
+  >();
+
+  const tripSummaries: TripSummary[] = trips
     .filter((trip) => {
       if (!scoped) return true;
       const tripMembers = members.filter((m) => m.trip_id === trip.id);
@@ -242,6 +299,62 @@ export async function listTrips(access?: AccessContext): Promise<TripSummary[]> 
       const { balances, suggestedTransfers, totalSpentCents } =
         calculateBalances(tripMembers, tripExpenses, tripSettlements);
       const currentUser = balances.find((b) => b.isCurrentUser) ?? balances[0];
+      const currentUserMemberId = currentUser?.memberId;
+
+      for (const m of tripMembers) {
+        if (m.id === currentUserMemberId) continue;
+        const key = m.user_id
+          ? `u:${m.user_id}`
+          : `n:${m.name.trim().toLowerCase()}`;
+        let entry = friendMap.get(key);
+        if (!entry) {
+          entry = {
+            key,
+            name: m.name,
+            avatarUrl: m.avatar_url ?? null,
+            tripIds: new Set<string>(),
+            currencyTotals: new Map<string, number>(),
+            trips: [],
+          };
+          friendMap.set(key, entry);
+        } else if (!entry.avatarUrl && m.avatar_url) {
+          entry.avatarUrl = m.avatar_url;
+        }
+
+        if (!entry.tripIds.has(trip.id)) {
+          entry.tripIds.add(trip.id);
+
+          let netCents = 0;
+          if (currentUserMemberId) {
+            for (const tr of suggestedTransfers) {
+              if (
+                tr.fromMemberId === m.id &&
+                tr.toMemberId === currentUserMemberId
+              ) {
+                netCents += tr.amountCents;
+              } else if (
+                tr.fromMemberId === currentUserMemberId &&
+                tr.toMemberId === m.id
+              ) {
+                netCents -= tr.amountCents;
+              }
+            }
+          }
+
+          entry.trips.push({
+            tripId: trip.id,
+            tripName: trip.name,
+            currency: trip.home_currency,
+            netCents,
+          });
+          if (netCents !== 0) {
+            entry.currencyTotals.set(
+              trip.home_currency,
+              (entry.currencyTotals.get(trip.home_currency) ?? 0) + netCents,
+            );
+          }
+        }
+      }
 
       return {
         id: trip.id,
@@ -255,6 +368,31 @@ export async function listTrips(access?: AccessContext): Promise<TripSummary[]> 
         unsettled_count: suggestedTransfers.length,
       };
     });
+
+  const friends: FriendSummary[] = Array.from(friendMap.values())
+    .map((f) => ({
+      key: f.key,
+      name: f.name,
+      avatarUrl: f.avatarUrl,
+      tripCount: f.tripIds.size,
+      balancesByCurrency: Array.from(f.currencyTotals.entries())
+        .filter(([, v]) => v !== 0)
+        .map(([currency, netCents]) => ({ currency, netCents })),
+      trips: f.trips,
+    }))
+    .sort((a, b) => {
+      const aActive = a.balancesByCurrency.length > 0 ? 1 : 0;
+      const bActive = b.balancesByCurrency.length > 0 ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      return b.tripCount - a.tripCount || a.name.localeCompare(b.name);
+    });
+
+  return { trips: tripSummaries, friends };
+}
+
+export async function listTrips(access?: AccessContext): Promise<TripSummary[]> {
+  const { trips } = await listDashboardData(access);
+  return trips;
 }
 
 export async function getTripDetail(
@@ -287,9 +425,23 @@ export async function getTripDetail(
     ]);
   }
 
-  const [rawMembers, expenseRows, settlements] = await Promise.all([
-    sql<TripMember>(
-      "select id, trip_id, name, email, user_id, is_current_user, created_at from trip_members where trip_id = $1 order by created_at asc",
+  const [rawMemberRows, expenseRows, settlements] = await Promise.all([
+    sql<
+      TripMember & {
+        profile_avatar_url: string | null;
+        etransfer_email: string | null;
+        wealthsimple_handle: string | null;
+        cashapp_tag: string | null;
+        venmo_handle: string | null;
+      }
+    >(
+      `select tm.id, tm.trip_id, tm.name, tm.email, tm.user_id, tm.is_current_user, tm.created_at,
+              up.avatar_url as profile_avatar_url,
+              up.etransfer_email, up.wealthsimple_handle, up.cashapp_tag, up.venmo_handle
+       from trip_members tm
+       left join user_profiles up on up.user_id = tm.user_id
+       where tm.trip_id = $1
+       order by tm.created_at asc`,
       [tripId],
     ),
     sql<Omit<Expense, "splits">>(
@@ -301,6 +453,18 @@ export async function getTripDetail(
       [tripId],
     ),
   ]);
+
+  const rawMembers: TripMember[] = rawMemberRows.map((r) => ({
+    id: r.id,
+    trip_id: r.trip_id,
+    name: r.name,
+    email: r.email,
+    user_id: r.user_id,
+    is_current_user: r.is_current_user,
+    created_at: r.created_at,
+    avatar_url: r.profile_avatar_url ?? null,
+    payment_handles: rowToPaymentHandles(r),
+  }));
 
   const members = applyCurrentUserFlag(rawMembers, tripId, access).sort(
     (a, b) =>

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiAccess } from "@/lib/api-auth";
-import { getExchangeRate, toCents } from "@/lib/currency";
+import { formatMoney, getExchangeRate, toCents } from "@/lib/currency";
+import { notifyTripMembers } from "@/lib/push";
 import { getTripDetail, saveExpense } from "@/lib/trips-repo";
 import type { ReceiptItem, SplitType } from "@/lib/types";
 
@@ -81,6 +82,18 @@ export async function POST(
       notes: body.notes,
       receiptItems: body.receiptItems ?? null,
       splits,
+    });
+
+    const payerName =
+      updated.members.find((m) => m.id === String(body.paidByMemberId ?? ""))
+        ?.name ?? "Someone";
+    void notifyTripMembers({
+      tripId,
+      excludeUserId: auth.user?.id,
+      excludeGuestMemberId: auth.access.guestTrips[tripId],
+      title: updated.name,
+      body: `${payerName} added ${String(body.title ?? "an expense").trim()} (${formatMoney(amountCents, currency)})`,
+      url: `/trips/${tripId}`,
     });
 
     return NextResponse.json(

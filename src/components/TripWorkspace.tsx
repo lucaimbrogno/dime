@@ -32,13 +32,10 @@ import type {
   SuggestedTransfer,
   TripDetail,
 } from "@/lib/types";
-import {
-  CATEGORY_META,
-  formatShortDate,
-  getMemberAvatarClass,
-  getMemberInitial,
-} from "@/lib/ui";
+import { CATEGORY_META, formatShortDate } from "@/lib/ui";
 import { ExpenseModal } from "./ExpenseModal";
+import { MemberAvatar } from "./MemberAvatar";
+import { PushToggle } from "./PushToggle";
 import { SettleModal } from "./SettleModal";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -409,32 +406,36 @@ export function TripWorkspace({
 
           {/* Member Balance Strip */}
           <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-            {trip.balances.map((b) => (
-              <div
-                key={b.memberId}
-                className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs font-medium border ${
-                  b.netCents > 0
-                    ? "bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/25 text-emerald-800 dark:text-emerald-300"
-                    : b.netCents < 0
-                      ? "bg-rose-50/70 dark:bg-rose-500/10 border-rose-200/70 dark:border-rose-500/25 text-rose-700 dark:text-rose-300"
-                      : "bg-slate-100/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-700/60 text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                <span
-                  className={`w-5 h-5 rounded-full text-[10px] font-bold inline-flex items-center justify-center ${getMemberAvatarClass(b.name, b.isCurrentUser)}`}
+            {trip.balances.map((b) => {
+              const member = memberMap.get(b.memberId);
+              return (
+                <div
+                  key={b.memberId}
+                  className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs font-medium border ${
+                    b.netCents > 0
+                      ? "bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/25 text-emerald-800 dark:text-emerald-300"
+                      : b.netCents < 0
+                        ? "bg-rose-50/70 dark:bg-rose-500/10 border-rose-200/70 dark:border-rose-500/25 text-rose-700 dark:text-rose-300"
+                        : "bg-slate-100/80 dark:bg-slate-800/80 border-slate-200/60 dark:border-slate-700/60 text-slate-600 dark:text-slate-300"
+                  }`}
                 >
-                  {getMemberInitial(b.name)}
-                </span>
-                <span>{b.name}</span>
-                <span className="font-semibold tabular-nums">
-                  {b.netCents > 0
-                    ? `+${formatMoney(b.netCents, trip.home_currency)}`
-                    : b.netCents < 0
-                      ? formatMoney(b.netCents, trip.home_currency)
-                      : "settled"}
-                </span>
-              </div>
-            ))}
+                  <MemberAvatar
+                    name={b.name}
+                    avatarUrl={member?.avatar_url}
+                    isCurrentUser={b.isCurrentUser}
+                    size="xs"
+                  />
+                  <span>{b.name}</span>
+                  <span className="font-semibold tabular-nums">
+                    {b.netCents > 0
+                      ? `+${formatMoney(b.netCents, trip.home_currency)}`
+                      : b.netCents < 0
+                        ? formatMoney(b.netCents, trip.home_currency)
+                        : "settled"}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -592,11 +593,12 @@ export function TripWorkspace({
                                 className="flex items-center justify-between text-slate-600 dark:text-slate-300"
                               >
                                 <span className="inline-flex items-center gap-2">
-                                  <span
-                                    className={`w-5 h-5 rounded-full text-[10px] font-bold inline-flex items-center justify-center ${getMemberAvatarClass(name, m?.is_current_user)}`}
-                                  >
-                                    {getMemberInitial(name)}
-                                  </span>
+                                  <MemberAvatar
+                                    name={name}
+                                    avatarUrl={m?.avatar_url}
+                                    isCurrentUser={m?.is_current_user}
+                                    size="xs"
+                                  />
                                   <span>{name}</span>
                                 </span>
                                 <span className="font-medium tabular-nums text-slate-800 dark:text-slate-100">
@@ -620,20 +622,32 @@ export function TripWorkspace({
                             <div className="font-semibold text-slate-700 dark:text-slate-200">
                               Receipt items
                             </div>
-                            {exp.receipt_items.map((item, i) => (
-                              <div
-                                key={i}
-                                className="flex justify-between gap-2 text-slate-600 dark:text-slate-300"
-                              >
-                                <span className="truncate">{item.name}</span>
-                                <span className="tabular-nums shrink-0">
-                                  {formatMoney(
-                                    toCents(item.amount),
-                                    exp.currency,
-                                  )}
-                                </span>
-                              </div>
-                            ))}
+                            {exp.receipt_items.map((item, i) => {
+                              const assignedNames = item.assignedMemberIds
+                                ?.map((id) => memberMap.get(id)?.name)
+                                .filter(Boolean);
+                              return (
+                                <div
+                                  key={i}
+                                  className="flex justify-between gap-2 text-slate-600 dark:text-slate-300"
+                                >
+                                  <span className="truncate">
+                                    {item.name}
+                                    {assignedNames && assignedNames.length > 0 && (
+                                      <span className="text-slate-400 dark:text-slate-500 ml-1.5">
+                                        · {assignedNames.join(", ")}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="tabular-nums shrink-0">
+                                    {formatMoney(
+                                      toCents(item.amount),
+                                      exp.currency,
+                                    )}
+                                  </span>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
 
@@ -736,18 +750,20 @@ export function TripWorkspace({
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-50">
-                            <span
-                              className={`w-5 h-5 rounded-full text-[10px] font-bold inline-flex items-center justify-center shrink-0 ${getMemberAvatarClass(tr.fromName, fromM?.is_current_user)}`}
-                            >
-                              {getMemberInitial(tr.fromName)}
-                            </span>
+                            <MemberAvatar
+                              name={tr.fromName}
+                              avatarUrl={fromM?.avatar_url}
+                              isCurrentUser={fromM?.is_current_user}
+                              size="xs"
+                            />
                             <span className="truncate">{tr.fromName}</span>
                             <ArrowRight className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
-                            <span
-                              className={`w-5 h-5 rounded-full text-[10px] font-bold inline-flex items-center justify-center shrink-0 ${getMemberAvatarClass(tr.toName, toM?.is_current_user)}`}
-                            >
-                              {getMemberInitial(tr.toName)}
-                            </span>
+                            <MemberAvatar
+                              name={tr.toName}
+                              avatarUrl={toM?.avatar_url}
+                              isCurrentUser={toM?.is_current_user}
+                              size="xs"
+                            />
                             <span className="truncate">{tr.toName}</span>
                           </div>
                           <div className="text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
@@ -879,6 +895,10 @@ export function TripWorkspace({
               </div>
             )}
 
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5">
+              <PushToggle tripId={trip.id} />
+            </div>
+
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
                 Trip members
@@ -897,11 +917,12 @@ export function TripWorkspace({
                       className="py-2.5 flex items-center justify-between gap-2"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={`w-7 h-7 rounded-full text-xs font-bold inline-flex items-center justify-center shrink-0 ${getMemberAvatarClass(m.name, m.is_current_user)}`}
-                        >
-                          {getMemberInitial(m.name)}
-                        </span>
+                        <MemberAvatar
+                          name={m.name}
+                          avatarUrl={m.avatar_url}
+                          isCurrentUser={m.is_current_user}
+                          size="md"
+                        />
                         <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                           {m.name}
                         </span>
