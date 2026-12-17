@@ -59,6 +59,7 @@ export function PushToggle({ tripId }: PushToggleProps) {
     setStatusMsg(null);
 
     try {
+      await navigator.serviceWorker.register("/sw.js").catch(() => undefined);
       const reg = await navigator.serviceWorker.ready;
       const existing = await reg.pushManager.getSubscription();
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiAccess } from "@/lib/api-auth";
 import { removePushSubscription, savePushSubscription } from "@/lib/push";
+import { hasTripAccess } from "@/lib/trips-repo";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,9 @@ export async function POST(request: Request) {
     }
 
     const tripId = body.tripId?.trim() || null;
+    if (tripId && !(await hasTripAccess(tripId, auth.access))) {
+      return NextResponse.json({ error: "Trip not found" }, { status: 404 });
+    }
     const guestMemberId =
       !auth.user && tripId ? auth.access.guestTrips[tripId] ?? null : null;
 

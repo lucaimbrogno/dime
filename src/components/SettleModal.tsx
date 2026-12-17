@@ -302,15 +302,23 @@ export function SettleModal({
             <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">
               Record as
             </label>
-            <div className="grid grid-cols-3 gap-2">
-              {ACTIVE_METHODS.map((m) => {
+            <div className="flex flex-wrap gap-2">
+              {[
+                ...ACTIVE_METHODS,
+                ...(handles?.wealthsimpleHandle || method === "wealthsimple"
+                  ? [{ id: "wealthsimple" as PaymentMethod, label: "Wealthsimple" }]
+                  : []),
+                ...(handles?.cashappTag || method === "cashapp"
+                  ? [{ id: "cashapp" as PaymentMethod, label: "Cash App" }]
+                  : []),
+              ].map((m) => {
                 const active = method === m.id;
                 return (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => setMethod(m.id)}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-semibold transition ${
+                    className={`flex-1 min-w-[30%] flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-semibold transition ${
                       active
                         ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
                         : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"

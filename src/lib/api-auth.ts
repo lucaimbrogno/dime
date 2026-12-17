@@ -59,7 +59,7 @@ export async function requireApiAccess(options?: {
     return {
       ok: false,
       response: NextResponse.json(
-        { error: "Please sign in to create a trip" },
+        { error: "Please sign in to continue" },
         { status: 401 },
       ),
     };
