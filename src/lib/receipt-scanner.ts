@@ -37,37 +37,79 @@ export async function scanReceiptImage(params: {
   "notes": string (brief 1-line summary or empty string)
 }`;
 
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: "gpt-4o-mini",
-      temperature: 0.1,
-      response_format: { type: "json_object" },
-      max_tokens: 900,
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: prompt },
-            {
-              type: "image_url",
-              image_url: {
-                url: `data:${params.mimeType};base64,${params.imageBase64}`,
-                detail: "auto",
-              },
+  const requestBody = JSON.stringify({
+    model: "gpt-4o-mini",
+    temperature: 0.1,
+    response_format: { type: "json_object" },
+    max_tokens: 900,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: prompt },
+          {
+            type: "image_url",
+            image_url: {
+              url: `data:${params.mimeType};base64,${params.imageBase64}`,
+              detail: "auto",
             },
-          ],
-        },
-      ],
-    }),
+          },
+        ],
+      },
+    ],
   });
 
-  if (!response.ok) {
-    throw new Error(`OpenAI receipt scan failed (${response.status})`);
+  let response: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    response = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: requestBody,
+    });
+
+    if (response.ok) break;
+
+    let errCode = "";
+    let errMessage = "";
+    try {
+      const errBody = (await response.json()) as {
+        error?: { code?: string; message?: string };
+      };
+      errCode = errBody.error?.code ?? "";
+      errMessage = errBody.error?.message ?? "";
+    } catch {
+      // ignore parse errors
+    }
+
+    if (response.status === 429 && errCode === "insufficient_quota") {
+      throw new Error(
+        "OpenAI API has no billing credit left — add API credits at platform.openai.com/settings/organization/billing.",
+      );
+    }
+
+    if (response.status === 429 && attempt === 0) {
+      await new Promise((r) => setTimeout(r, 1500));
+      continue;
+    }
+
+    if (response.status === 429) {
+      throw new Error(
+        "OpenAI rate limit reached — please wait a few seconds and try again.",
+      );
+    }
+
+    throw new Error(
+      errMessage
+        ? `OpenAI receipt scan failed (${response.status}): ${errMessage}`
+        : `OpenAI receipt scan failed (${response.status})`,
+    );
+  }
+
+  if (!response || !response.ok) {
+    throw new Error("OpenAI receipt scan failed");
   }
 
   const payload = (await response.json()) as {

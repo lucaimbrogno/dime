@@ -171,6 +171,44 @@ export function ExpenseModal({
     void fetchRate(nextCurr);
   }
 
+  async function compressReceiptImage(file: File): Promise<File> {
+    if (typeof window === "undefined") return file;
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("Could not read image"));
+        reader.readAsDataURL(file);
+      });
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Could not decode image"));
+        el.src = dataUrl;
+      });
+
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const width = Math.max(1, Math.round(img.width * scale));
+      const height = Math.max(1, Math.round(img.height * scale));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return file;
+      ctx.drawImage(img, 0, 0, width, height);
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), "image/jpeg", 0.82),
+      );
+      if (!blob) return file;
+      return new File([blob], "receipt.jpg", { type: "image/jpeg" });
+    } catch {
+      return file;
+    }
+  }
+
   async function handleReceiptFile(file: File | undefined) {
     if (!file) return;
     setScanning(true);
@@ -178,8 +216,9 @@ export function ExpenseModal({
     setScanBanner(null);
 
     try {
+      const prepared = await compressReceiptImage(file);
       const fd = new FormData();
-      fd.append("image", file);
+      fd.append("image", prepared);
       fd.append("currency", currency);
       const res = await fetch("/api/receipts/scan", {
         method: "POST",

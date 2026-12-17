@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Compass,
+  Copy,
   Link2,
   Pencil,
   Plus,
@@ -115,23 +116,9 @@ export function TripWorkspace({
   const memberMap = new Map(trip.members.map((m) => [m.id, m]));
   const balanceMap = new Map(trip.balances.map((b) => [b.memberId, b]));
 
-  async function handleShareInvite() {
+  async function handleCopyInvite() {
     if (!trip.invite_code) return;
     const url = `${window.location.origin}/join/${trip.invite_code}`;
-
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-      try {
-        await navigator.share({
-          title: `Join ${trip.name} on Dime`,
-          text: `Split expenses for ${trip.name} on Dime`,
-          url,
-        });
-        return;
-      } catch {
-        // User canceled share or browser declined — fall through to clipboard copy
-      }
-    }
-
     try {
       await navigator.clipboard.writeText(url);
       setCopiedInvite(true);
@@ -139,6 +126,32 @@ export function TripWorkspace({
     } catch {
       window.prompt("Copy invite link:", url);
     }
+  }
+
+  async function handleShareInvite() {
+    if (!trip.invite_code) return;
+    const url = `${window.location.origin}/join/${trip.invite_code}`;
+
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function"
+    ) {
+      try {
+        // Pass only title + url (omitting `text`) so iOS Share Sheet "Copy" copies the actual URL
+        await navigator.share({
+          title: `Join ${trip.name} on Dime`,
+          url,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        // Fallback to direct clipboard copy if Web Share isn't permitted
+      }
+    }
+
+    await handleCopyInvite();
   }
 
   async function handleDeleteExpense(expenseId: string) {
@@ -825,7 +838,7 @@ export function TripWorkspace({
         {tab === "group" && (
           <section className="space-y-4">
             {trip.invite_code && (
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex items-center justify-between gap-3">
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-50">
                     <Link2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -836,23 +849,33 @@ export function TripWorkspace({
                     and jump right in.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleShareInvite()}
-                  className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold px-3.5 py-2 shadow-xs transition"
-                >
-                  {copiedInvite ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      Copied link
-                    </>
-                  ) : (
-                    <>
-                      <Share2 className="w-3.5 h-3.5" />
-                      Share link
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyInvite()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold px-3 py-2 transition"
+                  >
+                    {copiedInvite ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy link
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleShareInvite()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold px-3.5 py-2 shadow-xs transition"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    Share
+                  </button>
+                </div>
               </div>
             )}
 
