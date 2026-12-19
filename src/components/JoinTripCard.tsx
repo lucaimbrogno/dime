@@ -4,7 +4,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowRightLeft,
   Check,
   Loader2,
   UserPlus,
@@ -12,6 +11,7 @@ import {
 } from "lucide-react";
 import type { TripInvitePreview } from "@/lib/types";
 import { getMemberAvatarClass, getMemberInitial } from "@/lib/ui";
+import { DimeLogo } from "./DimeLogo";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface JoinTripCardProps {
@@ -86,9 +86,7 @@ export function JoinTripCard({
           href="/"
           className="inline-flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-50"
         >
-          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white inline-flex items-center justify-center">
-            <ArrowRightLeft className="w-4 h-4 stroke-[2.25]" />
-          </span>
+          <DimeLogo size="sm" />
           Dime
         </Link>
         <ThemeToggle />

@@ -1,4 +1,4 @@
-const CACHE_NAME = "dime-pwa-v2";
+const CACHE_NAME = "dime-pwa-v3";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/icon.svg",

@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRightLeft, Loader2, MailCheck } from "lucide-react";
+import { ArrowLeft, Loader2, MailCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { DimeLogo } from "./DimeLogo";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface LoginFormProps {
@@ -107,9 +108,7 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
       <main className="flex-1 flex items-center justify-center px-4 py-8">
         <div className="w-full max-w-sm space-y-6">
           <div className="text-center space-y-2">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white mx-auto flex items-center justify-center shadow-sm">
-              <ArrowRightLeft className="w-6 h-6 stroke-[2.25]" />
-            </div>
+            <DimeLogo size="lg" className="mx-auto shadow-sm" />
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
               Dime
             </h1>

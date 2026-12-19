@@ -4,7 +4,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowRightLeft,
   ChevronDown,
   ChevronRight,
   Globe2,
@@ -14,6 +13,7 @@ import {
 } from "lucide-react";
 import { formatMoney } from "@/lib/currency";
 import type { FriendSummary, TripSummary, UserProfile } from "@/lib/types";
+import { DimeLogo } from "./DimeLogo";
 import { MemberAvatar } from "./MemberAvatar";
 import { NewTripModal } from "./NewTripModal";
 import { ThemeToggle } from "./ThemeToggle";
@@ -46,9 +46,7 @@ export function TripsDashboard({
       <header className="sticky top-0 z-20 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
         <div className="max-w-2xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 flex items-center justify-center text-white shadow-xs shrink-0">
-              <ArrowRightLeft className="w-4 h-4 stroke-[2.25]" />
-            </div>
+            <DimeLogo size="md" />
             <div className="min-w-0">
               <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 leading-tight">
                 Dime
