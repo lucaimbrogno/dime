@@ -129,10 +129,19 @@ export interface FriendTripBreakdown {
 export interface FriendSummary {
   key: string;
   name: string;
+  userId: string | null;
   avatarUrl: string | null;
   tripCount: number;
   balancesByCurrency: Array<{ currency: string; netCents: number }>;
   trips: FriendTripBreakdown[];
+}
+
+export interface MutualContact {
+  key: string;
+  name: string;
+  userId: string | null;
+  avatarUrl: string | null;
+  tripCount: number;
 }
 
 export interface TripDetail {

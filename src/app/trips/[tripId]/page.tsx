@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { TripWorkspace } from "@/components/TripWorkspace";
 import { getPageAccess } from "@/lib/api-auth";
-import { getTripDetail } from "@/lib/trips-repo";
+import { getTripDetail, listMutualContacts } from "@/lib/trips-repo";
 
 export const dynamic = "force-dynamic";
 
@@ -18,13 +18,17 @@ export default async function TripPage({
     redirect(`/login?next=${encodeURIComponent(`/trips/${tripId}`)}`);
   }
 
-  const trip = await getTripDetail(tripId, authEnabled ? access : undefined);
+  const [trip, mutuals] = await Promise.all([
+    getTripDetail(tripId, authEnabled ? access : undefined),
+    user ? listMutualContacts(user.id) : Promise.resolve([]),
+  ]);
   if (!trip) notFound();
 
   return (
     <TripWorkspace
       initialTrip={trip}
       isGuest={authEnabled && !user}
+      mutualContacts={mutuals}
     />
   );
 }

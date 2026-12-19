@@ -9,6 +9,7 @@ import type {
   ExpenseCategory,
   ExpenseSplit,
   FriendSummary,
+  MutualContact,
   PaymentMethod,
   ReceiptItem,
   Settlement,
@@ -259,6 +260,7 @@ export async function listDashboardData(
     {
       key: string;
       name: string;
+      userId: string | null;
       avatarUrl: string | null;
       tripIds: Set<string>;
       currencyTotals: Map<string, number>;
@@ -311,14 +313,20 @@ export async function listDashboardData(
           entry = {
             key,
             name: m.name,
+            userId: m.user_id ?? null,
             avatarUrl: m.avatar_url ?? null,
             tripIds: new Set<string>(),
             currencyTotals: new Map<string, number>(),
             trips: [],
           };
           friendMap.set(key, entry);
-        } else if (!entry.avatarUrl && m.avatar_url) {
-          entry.avatarUrl = m.avatar_url;
+        } else {
+          if (!entry.avatarUrl && m.avatar_url) {
+            entry.avatarUrl = m.avatar_url;
+          }
+          if (!entry.userId && m.user_id) {
+            entry.userId = m.user_id;
+          }
         }
 
         if (!entry.tripIds.has(trip.id)) {
@@ -373,6 +381,7 @@ export async function listDashboardData(
     .map((f) => ({
       key: f.key,
       name: f.name,
+      userId: f.userId,
       avatarUrl: f.avatarUrl,
       tripCount: f.tripIds.size,
       balancesByCurrency: Array.from(f.currencyTotals.entries())
@@ -388,6 +397,112 @@ export async function listDashboardData(
     });
 
   return { trips: tripSummaries, friends };
+}
+
+export async function listMutualContacts(
+  userId: string,
+): Promise<MutualContact[]> {
+  const rows = await sql<{
+    name: string;
+    user_id: string | null;
+    trip_id: string;
+    avatar_url: string | null;
+    display_name: string | null;
+    trip_created_at: string;
+  }>(
+    `select tm.name, tm.user_id, tm.trip_id,
+            up.avatar_url, up.display_name,
+            t.created_at as trip_created_at
+     from trip_members tm
+     join trips t on t.id = tm.trip_id
+     left join user_profiles up on up.user_id = tm.user_id
+     where tm.trip_id in (
+       select trip_id from trip_members where user_id = $1
+     )
+       and (tm.user_id is null or tm.user_id <> $1)
+     order by t.created_at desc`,
+    [userId],
+  );
+
+  const map = new Map<
+    string,
+    {
+      key: string;
+      name: string;
+      userId: string | null;
+      avatarUrl: string | null;
+      tripIds: Set<string>;
+      latestAt: number;
+    }
+  >();
+
+  for (const r of rows) {
+    const key = r.user_id
+      ? `u:${r.user_id}`
+      : `n:${r.name.trim().toLowerCase()}`;
+    const displayName = (r.display_name?.trim() || r.name).trim();
+    const ts = new Date(r.trip_created_at).getTime() || 0;
+    let entry = map.get(key);
+    if (!entry) {
+      entry = {
+        key,
+        name: displayName,
+        userId: r.user_id,
+        avatarUrl: r.avatar_url ?? null,
+        tripIds: new Set<string>(),
+        latestAt: ts,
+      };
+      map.set(key, entry);
+    } else {
+      if (!entry.avatarUrl && r.avatar_url) entry.avatarUrl = r.avatar_url;
+      if (ts > entry.latestAt) entry.latestAt = ts;
+    }
+    entry.tripIds.add(r.trip_id);
+  }
+
+  return Array.from(map.values())
+    .sort((a, b) => {
+      // Linked accounts with more shared trips & recent trips rank highest
+      const aLinked = a.userId ? 1 : 0;
+      const bLinked = b.userId ? 1 : 0;
+      if (b.tripIds.size !== a.tripIds.size) {
+        return b.tripIds.size - a.tripIds.size;
+      }
+      if (aLinked !== bLinked) return bLinked - aLinked;
+      if (b.latestAt !== a.latestAt) return b.latestAt - a.latestAt;
+      return a.name.localeCompare(b.name);
+    })
+    .map((m) => ({
+      key: m.key,
+      name: m.name,
+      userId: m.userId,
+      avatarUrl: m.avatarUrl,
+      tripCount: m.tripIds.size,
+    }));
+}
+
+async function getAllowedMutualProfiles(
+  actorUserId: string,
+): Promise<Map<string, { displayName: string | null }>> {
+  const rows = await sql<{
+    user_id: string;
+    display_name: string | null;
+  }>(
+    `select distinct tm.user_id, up.display_name
+     from trip_members tm
+     left join user_profiles up on up.user_id = tm.user_id
+     where tm.trip_id in (
+       select trip_id from trip_members where user_id = $1
+     )
+       and tm.user_id is not null
+       and tm.user_id <> $1`,
+    [actorUserId],
+  );
+  const map = new Map<string, { displayName: string | null }>();
+  for (const r of rows) {
+    map.set(r.user_id, { displayName: r.display_name });
+  }
+  return map;
 }
 
 export async function listTrips(access?: AccessContext): Promise<TripSummary[]> {
@@ -514,21 +629,84 @@ export async function getTripDetail(
   };
 }
 
+export interface NewTripMemberInput {
+  name: string;
+  userId?: string | null;
+}
+
 export async function createTrip(input: {
   name: string;
   homeCurrency: string;
-  members: string[];
+  members: Array<string | NewTripMemberInput>;
   user?: { id: string; email: string | null; name: string } | null;
 }): Promise<TripDetail> {
   const name = input.name.trim().slice(0, 80);
   if (!name) throw new Error("Trip name is required");
   const homeCurrency = normalizeCurrency(input.homeCurrency, "CAD");
 
-  const cleanMembers = input.members
-    .map((m) => m.trim().slice(0, 50))
-    .filter(Boolean);
-  if (cleanMembers.length === 0) {
-    cleanMembers.push(input.user?.name || "You");
+  let creatorDisplayName = input.user?.name || "You";
+  const allowedMutuals = input.user
+    ? await getAllowedMutualProfiles(input.user.id)
+    : new Map<string, { displayName: string | null }>();
+
+  if (input.user) {
+    const profileRows = await sql<{ display_name: string }>(
+      "select display_name from user_profiles where user_id = $1 limit 1",
+      [input.user.id],
+    );
+    if (profileRows[0]?.display_name?.trim()) {
+      creatorDisplayName = profileRows[0].display_name.trim();
+    }
+  }
+
+  const normalizedMembers: Array<{ name: string; userId: string | null }> = [];
+  const usedUserIds = new Set<string>();
+  if (input.user) usedUserIds.add(input.user.id);
+
+  for (let i = 0; i < input.members.length; i++) {
+    const raw = input.members[i];
+    const rawName = (typeof raw === "string" ? raw : raw?.name ?? "")
+      .trim()
+      .slice(0, 50);
+    if (!rawName) continue;
+
+    const requestedUserId =
+      typeof raw === "string" ? null : raw?.userId?.trim() || null;
+
+    if (i === 0) {
+      normalizedMembers.push({
+        name:
+          input.user && rawName.toLowerCase() === "you"
+            ? creatorDisplayName
+            : rawName,
+        userId: input.user?.id ?? null,
+      });
+      continue;
+    }
+
+    const mutualProfile =
+      requestedUserId &&
+      !usedUserIds.has(requestedUserId) &&
+      allowedMutuals.has(requestedUserId)
+        ? allowedMutuals.get(requestedUserId)
+        : null;
+
+    if (requestedUserId && mutualProfile) {
+      usedUserIds.add(requestedUserId);
+      normalizedMembers.push({
+        name: mutualProfile.displayName?.trim() || rawName,
+        userId: requestedUserId,
+      });
+    } else {
+      normalizedMembers.push({ name: rawName, userId: null });
+    }
+  }
+
+  if (normalizedMembers.length === 0) {
+    normalizedMembers.push({
+      name: creatorDisplayName,
+      userId: input.user?.id ?? null,
+    });
   }
 
   const tripId = `trip-${randomUUID().slice(0, 12)}`;
@@ -540,22 +718,17 @@ export async function createTrip(input: {
       "insert into trips (id, name, home_currency, created_by, invite_code) values ($1, $2, $3, $4, $5)",
       [tripId, name, homeCurrency, creatorId, inviteCode],
     );
-    for (let i = 0; i < cleanMembers.length; i++) {
+    for (let i = 0; i < normalizedMembers.length; i++) {
       const isCreator = i === 0;
-      const memberName =
-        isCreator &&
-        input.user?.name &&
-        cleanMembers[i].toLowerCase() === "you"
-          ? input.user.name
-          : cleanMembers[i];
+      const m = normalizedMembers[i];
       await q(
         "insert into trip_members (id, trip_id, name, email, user_id, is_current_user) values ($1, $2, $3, $4, $5, $6)",
         [
           `mem-${randomUUID().slice(0, 12)}`,
           tripId,
-          memberName,
+          m.name,
           isCreator ? input.user?.email ?? null : null,
-          isCreator ? input.user?.id ?? null : null,
+          m.userId,
           isCreator,
         ],
       );
@@ -750,12 +923,13 @@ export async function addTripMember(
   nameInput: string,
   emailInput?: string,
   access?: AccessContext,
+  linkedUserIdInput?: string | null,
 ): Promise<TripMember> {
   if (!(await hasTripAccess(tripId, access))) {
     throw new Error("Trip not found");
   }
 
-  const name = nameInput.trim().slice(0, 50);
+  let name = nameInput.trim().slice(0, 50);
   if (!name) throw new Error("Member name is required");
   const email = emailInput?.trim().slice(0, 120) || null;
 
@@ -764,10 +938,30 @@ export async function addTripMember(
   ]);
   if (trips.length === 0) throw new Error("Trip not found");
 
+  let verifiedUserId: string | null = null;
+  const requestedUserId = linkedUserIdInput?.trim() || null;
+  if (requestedUserId && access?.userId) {
+    const allowedMutuals = await getAllowedMutualProfiles(access.userId);
+    const mutual = allowedMutuals.get(requestedUserId);
+    if (mutual) {
+      const existing = await sql<{ id: string }>(
+        "select id from trip_members where trip_id = $1 and user_id = $2 limit 1",
+        [tripId, requestedUserId],
+      );
+      if (existing.length > 0) {
+        throw new Error("That person is already on this trip");
+      }
+      verifiedUserId = requestedUserId;
+      if (mutual.displayName?.trim()) {
+        name = mutual.displayName.trim().slice(0, 50);
+      }
+    }
+  }
+
   const id = `mem-${randomUUID().slice(0, 12)}`;
   const rows = await sql<TripMember>(
-    "insert into trip_members (id, trip_id, name, email, user_id, is_current_user) values ($1, $2, $3, $4, null, false) returning id, trip_id, name, email, user_id, is_current_user, created_at",
-    [id, tripId, name, email],
+    "insert into trip_members (id, trip_id, name, email, user_id, is_current_user) values ($1, $2, $3, $4, $5, false) returning id, trip_id, name, email, user_id, is_current_user, created_at",
+    [id, tripId, name, email, verifiedUserId],
   );
   return rows[0];
 }

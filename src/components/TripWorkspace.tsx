@@ -29,6 +29,7 @@ import { CURRENCIES, formatMoney, toCents } from "@/lib/currency";
 import type {
   Expense,
   ExpenseCategory,
+  MutualContact,
   SuggestedTransfer,
   TripDetail,
 } from "@/lib/types";
@@ -69,11 +70,13 @@ const METHOD_LABELS: Record<string, string> = {
 interface TripWorkspaceProps {
   initialTrip: TripDetail;
   isGuest?: boolean;
+  mutualContacts?: MutualContact[];
 }
 
 export function TripWorkspace({
   initialTrip,
   isGuest = false,
+  mutualContacts = [],
 }: TripWorkspaceProps) {
   const router = useRouter();
   const [trip, setTrip] = useState<TripDetail>(initialTrip);
@@ -175,27 +178,49 @@ export function TripWorkspace({
     }
   }
 
-  async function handleAddMember(e: React.FormEvent) {
-    e.preventDefault();
+  async function addMemberRequest(name: string, userId?: string | null) {
     setMemberError(null);
-    if (!newMemberName.trim()) return;
     const res = await fetch(`/api/trips/${trip.id}/members`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: newMemberName.trim() }),
+      body: JSON.stringify({ name: name.trim(), userId: userId ?? null }),
     });
     const data = (await res.json()) as { error?: string };
     if (!res.ok) {
       setMemberError(data.error ?? "Could not add member");
-      return;
+      return false;
     }
-    setNewMemberName("");
     const refresh = await fetch(`/api/trips/${trip.id}`);
     if (refresh.ok) {
       const refreshed = (await refresh.json()) as { trip: TripDetail };
       setTrip(refreshed.trip);
     }
+    return true;
   }
+
+  async function handleAddMember(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newMemberName.trim()) return;
+    const matched = mutualContacts.find(
+      (m) => m.name.toLowerCase() === newMemberName.trim().toLowerCase(),
+    );
+    const ok = await addMemberRequest(
+      newMemberName.trim(),
+      matched?.userId ?? null,
+    );
+    if (ok) setNewMemberName("");
+  }
+
+  const availableMutuals = mutualContacts
+    .filter(
+      (mutual) =>
+        !trip.members.some(
+          (m) =>
+            (mutual.userId && m.user_id === mutual.userId) ||
+            m.name.toLowerCase() === mutual.name.toLowerCase(),
+        ),
+    )
+    .slice(0, 6);
 
   async function handleRemoveMember(memberId: string) {
     setMemberError(null);
@@ -984,6 +1009,33 @@ export function TripWorkspace({
                   Add
                 </button>
               </form>
+              {availableMutuals.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                    Past trip-mates (tap to add)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableMutuals.map((mutual) => (
+                      <button
+                        key={mutual.key}
+                        type="button"
+                        onClick={() =>
+                          void addMemberRequest(mutual.name, mutual.userId)
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:border-emerald-400 dark:hover:border-emerald-600 pl-1 pr-2.5 py-0.5 text-xs font-medium text-slate-700 dark:text-slate-200 transition"
+                      >
+                        <MemberAvatar
+                          name={mutual.name}
+                          avatarUrl={mutual.avatarUrl}
+                          size="xs"
+                        />
+                        <span>{mutual.name}</span>
+                        <Plus className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <form

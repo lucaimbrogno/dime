@@ -2,12 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  ArrowRightLeft,
-  CheckCircle2,
-  Loader2,
-  Mail,
-} from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, Loader2, MailCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -16,14 +11,16 @@ interface LoginFormProps {
   initialError?: string | null;
 }
 
+type Step = "email" | "sent" | "password";
+
 export function LoginForm({ nextPath, initialError }: LoginFormProps) {
   const router = useRouter();
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
-  const [name, setName] = useState("");
+  const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+
   const [loading, setLoading] = useState(false);
-  const [magicLoading, setMagicLoading] = useState(false);
+  const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(
     initialError === "auth"
       ? "That sign-in link expired or was already used. Try again."
@@ -34,77 +31,67 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
   const safeNext =
     nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/";
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function sendMagicLink(targetEmail: string) {
+    const supabase = createClient();
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`;
+    const { error: otpError } = await supabase.auth.signInWithOtp({
+      email: targetEmail,
+      options: {
+        shouldCreateUser: true,
+        emailRedirectTo: redirectTo,
+      },
+    });
+    if (otpError) throw otpError;
+  }
+
+  async function handleSendLink(e: React.FormEvent) {
     e.preventDefault();
+    const cleanEmail = email.trim();
+    if (!cleanEmail) return;
     setError(null);
     setNotice(null);
     setLoading(true);
-
     try {
-      const supabase = createClient();
-
-      if (mode === "signin") {
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
-        });
-        if (signInError) throw signInError;
-        router.push(safeNext);
-        router.refresh();
-      } else {
-        const cleanName = name.trim();
-        const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`;
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            emailRedirectTo: redirectTo,
-            data: cleanName ? { full_name: cleanName } : undefined,
-          },
-        });
-        if (signUpError) throw signUpError;
-
-        if (data.session) {
-          router.push(safeNext);
-          router.refresh();
-        } else {
-          setNotice(
-            "Check your inbox to confirm your email, then you'll be signed right in.",
-          );
-        }
-      }
+      await sendMagicLink(cleanEmail);
+      setStep("sent");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not sign in");
+      setError(err instanceof Error ? err.message : "Could not send link");
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleMagicLink() {
+  async function handleResend() {
+    if (resending) return;
     setError(null);
     setNotice(null);
-    if (!email.trim()) {
-      setError("Enter your email first to get a one-time sign-in link.");
-      return;
+    setResending(true);
+    try {
+      await sendMagicLink(email.trim());
+      setNotice("Sent a fresh sign-in link.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not resend link");
+    } finally {
+      setResending(false);
     }
+  }
 
-    setMagicLoading(true);
+  async function handlePasswordSignIn(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
     try {
       const supabase = createClient();
-      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`;
-      const { error: otpError } = await supabase.auth.signInWithOtp({
+      const { error: signInError } = await supabase.auth.signInWithPassword({
         email: email.trim(),
-        options: {
-          emailRedirectTo: redirectTo,
-          data: name.trim() ? { full_name: name.trim() } : undefined,
-        },
+        password,
       });
-      if (otpError) throw otpError;
-      setNotice("We sent a sign-in link to your email. Tap it to open Dime.");
+      if (signInError) throw signInError;
+      router.push(safeNext);
+      router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send link");
-    } finally {
-      setMagicLoading(false);
+      setError(err instanceof Error ? err.message : "Could not sign in");
+      setLoading(false);
     }
   }
 
@@ -128,45 +115,12 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {safeNext.startsWith("/join/")
-                ? "Sign in to join your friend's trip."
+                ? "Enter your email to join your friend's trip."
                 : "Split trips in any currency and settle up simply."}
             </p>
           </div>
 
-          <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-5">
-            <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("signin");
-                  setError(null);
-                  setNotice(null);
-                }}
-                className={`py-2 rounded-lg text-xs font-semibold transition ${
-                  mode === "signin"
-                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-50 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                }`}
-              >
-                Sign in
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("signup");
-                  setError(null);
-                  setNotice(null);
-                }}
-                className={`py-2 rounded-lg text-xs font-semibold transition ${
-                  mode === "signup"
-                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-50 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                }`}
-              >
-                Create account
-              </button>
-            </div>
-
+          <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
             {error && (
               <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
                 {error}
@@ -174,99 +128,157 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
             )}
 
             {notice && (
-              <div className="flex items-start gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200/80 dark:border-emerald-500/30 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200">
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
-                <span>{notice}</span>
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200/80 dark:border-emerald-500/30 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+                {notice}
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-3.5">
-              {mode === "signup" && (
+            {step === "email" && (
+              <form onSubmit={handleSendLink} className="space-y-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                    Your name
+                    Email
                   </label>
                   <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Luca"
-                    autoComplete="name"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    autoFocus
                     className={inputClass}
                     required
                   />
                 </div>
-              )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                  Email
-                </label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  autoComplete="email"
-                  className={inputClass}
-                  required
-                />
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60 text-white text-sm font-semibold shadow-xs transition inline-flex items-center justify-center gap-2"
+                >
+                  {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Continue
+                </button>
+
+                <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
+                  We&apos;ll email you a 1-tap sign-in link — no password
+                  needed.
+                </p>
+
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setNotice(null);
+                      setStep("password");
+                    }}
+                    className="text-xs font-medium text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition"
+                  >
+                    Use password instead
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {step === "sent" && (
+              <div className="space-y-4 text-center py-2">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center">
+                  <MailCheck className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">
+                    Check your email
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Tap the sign-in link we sent to{" "}
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {email.trim()}
+                    </span>{" "}
+                    to open Dime.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-center gap-4 pt-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep("email");
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className="font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    Change email
+                  </button>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleResend()}
+                    disabled={resending}
+                    className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50"
+                  >
+                    {resending ? "Sending..." : "Resend link"}
+                  </button>
+                </div>
               </div>
+            )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                  Password
-                </label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={
-                    mode === "signup" ? "At least 6 characters" : "••••••••"
-                  }
-                  autoComplete={
-                    mode === "signup" ? "new-password" : "current-password"
-                  }
-                  minLength={6}
-                  className={inputClass}
-                  required
-                />
-              </div>
+            {step === "password" && (
+              <form onSubmit={handlePasswordSignIn} className="space-y-3.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep("email");
+                    setError(null);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back to 1-tap email link
+                </button>
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60 text-white text-sm font-semibold shadow-xs transition inline-flex items-center justify-center gap-2"
-              >
-                {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                {mode === "signin" ? "Sign in" : "Create account"}
-              </button>
-            </form>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    className={inputClass}
+                    required
+                  />
+                </div>
 
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-100 dark:border-slate-800" />
-              </div>
-              <div className="relative flex justify-center text-[11px]">
-                <span className="bg-white dark:bg-slate-900 px-2.5 text-slate-400 dark:text-slate-500">
-                  or
-                </span>
-              </div>
-            </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                    Password
+                  </label>
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    autoComplete="current-password"
+                    minLength={6}
+                    className={inputClass}
+                    required
+                  />
+                </div>
 
-            <button
-              type="button"
-              onClick={() => void handleMagicLink()}
-              disabled={magicLoading}
-              className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition inline-flex items-center justify-center gap-2"
-            >
-              {magicLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Mail className="w-3.5 h-3.5" />
-              )}
-              Email me a one-time sign-in link
-            </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60 text-white text-sm font-semibold shadow-xs transition inline-flex items-center justify-center gap-2"
+                >
+                  {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Sign in
+                </button>
+              </form>
+            )}
           </div>
         </div>
       </main>

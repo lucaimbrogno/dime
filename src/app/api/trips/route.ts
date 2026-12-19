@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireApiAccess } from "@/lib/api-auth";
-import { createTrip, listTrips } from "@/lib/trips-repo";
+import { notifyTripMembers } from "@/lib/push";
+import {
+  createTrip,
+  listTrips,
+  type NewTripMemberInput,
+} from "@/lib/trips-repo";
 
 export const dynamic = "force-dynamic";
 
@@ -31,16 +36,45 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       name?: string;
       homeCurrency?: string;
-      members?: string[];
+      members?: Array<string | NewTripMemberInput>;
     };
+    const membersInput: Array<string | NewTripMemberInput> = Array.isArray(
+      body.members,
+    )
+      ? body.members.map((m) =>
+          typeof m === "string"
+            ? m
+            : {
+                name: String(m?.name ?? ""),
+                userId: m?.userId ? String(m.userId) : null,
+              },
+        )
+      : [auth.user?.name || "You"];
+
     const trip = await createTrip({
       name: String(body.name ?? ""),
       homeCurrency: String(body.homeCurrency ?? "CAD"),
-      members: Array.isArray(body.members)
-        ? body.members.map((m) => String(m))
-        : [auth.user?.name || "You"],
+      members: membersInput,
       user: auth.user,
     });
+
+    const hasLinkedOthers = trip.members.some(
+      (m) => m.user_id && m.user_id !== auth.user?.id,
+    );
+    if (hasLinkedOthers) {
+      const creatorName =
+        trip.members.find((m) => m.is_current_user)?.name ??
+        auth.user?.name ??
+        "Someone";
+      void notifyTripMembers({
+        tripId: trip.id,
+        excludeUserId: auth.user?.id,
+        title: trip.name,
+        body: `${creatorName} added you to ${trip.name}`,
+        url: `/trips/${trip.id}`,
+      });
+    }
+
     return NextResponse.json(
       { trip },
       { status: 201, headers: { "cache-control": "private, no-store" } },

@@ -349,8 +349,15 @@ export function TripsDashboard({
       {showNewTrip && (
         <NewTripModal
           defaultUserName={profile?.displayName}
+          defaultUserAvatar={profile?.avatarUrl}
           defaultCurrency={profile?.defaultCurrency}
-          suggestedFriends={initialFriends.map((f) => f.name)}
+          suggestedMutuals={initialFriends.map((f) => ({
+            key: f.key,
+            name: f.name,
+            userId: f.userId,
+            avatarUrl: f.avatarUrl,
+            tripCount: f.tripCount,
+          }))}
           onClose={() => setShowNewTrip(false)}
           onCreated={(created) => {
             setShowNewTrip(false);
