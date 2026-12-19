@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { clearGuestTripsCookie, getGuestTrips } from "@/lib/guest-session";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { claimGuestTripsForUser } from "@/lib/trips-repo";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +15,18 @@ export async function GET(request: Request) {
   if (code) {
     const supabase = await createServerSupabaseClient();
     if (supabase) {
-      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      const { data, error } = await supabase.auth.exchangeCodeForSession(code);
       if (!error) {
-        return NextResponse.redirect(`${origin}${safeNext}`);
+        const response = NextResponse.redirect(`${origin}${safeNext}`);
+        const guestTrips = await getGuestTrips();
+        if (data.user && Object.keys(guestTrips).length > 0) {
+          await claimGuestTripsForUser(
+            { id: data.user.id, email: data.user.email ?? null },
+            guestTrips,
+          ).catch(() => undefined);
+          clearGuestTripsCookie(response);
+        }
+        return response;
       }
     }
   }

@@ -255,6 +255,25 @@ export async function listDashboardData(
     splitsByExpense.set(s.expense_id, list);
   }
 
+  // Map unambiguous lowercase names to their real Dime account key (`u:<userId>`)
+  // so an older unlinked placeholder ("Alex") merges cleanly once Alex has an account.
+  const linkedUsersByLowerName = new Map<string, Set<string>>();
+  for (const m of members) {
+    if (!m.user_id || m.user_id === userId) continue;
+    const lower = m.name.trim().toLowerCase();
+    if (!lower) continue;
+    const set = linkedUsersByLowerName.get(lower) ?? new Set<string>();
+    set.add(m.user_id);
+    linkedUsersByLowerName.set(lower, set);
+  }
+  const uniqueAccountKeyByLowerName = new Map<string, string>();
+  for (const [lower, userIds] of linkedUsersByLowerName.entries()) {
+    if (userIds.size === 1) {
+      const onlyId = Array.from(userIds)[0];
+      uniqueAccountKeyByLowerName.set(lower, `u:${onlyId}`);
+    }
+  }
+
   const friendMap = new Map<
     string,
     {
@@ -305,15 +324,19 @@ export async function listDashboardData(
 
       for (const m of tripMembers) {
         if (m.id === currentUserMemberId) continue;
+        const lowerName = m.name.trim().toLowerCase();
         const key = m.user_id
           ? `u:${m.user_id}`
-          : `n:${m.name.trim().toLowerCase()}`;
+          : (uniqueAccountKeyByLowerName.get(lowerName) ?? `n:${lowerName}`);
+        const resolvedUserId =
+          m.user_id ??
+          (key.startsWith("u:") ? key.slice(2) : null);
         let entry = friendMap.get(key);
         if (!entry) {
           entry = {
             key,
             name: m.name,
-            userId: m.user_id ?? null,
+            userId: resolvedUserId,
             avatarUrl: m.avatar_url ?? null,
             tripIds: new Set<string>(),
             currencyTotals: new Map<string, number>(),
@@ -324,8 +347,8 @@ export async function listDashboardData(
           if (!entry.avatarUrl && m.avatar_url) {
             entry.avatarUrl = m.avatar_url;
           }
-          if (!entry.userId && m.user_id) {
-            entry.userId = m.user_id;
+          if (!entry.userId && resolvedUserId) {
+            entry.userId = resolvedUserId;
           }
         }
 
@@ -404,7 +427,7 @@ export async function listMutualContacts(
 ): Promise<MutualContact[]> {
   const rows = await sql<{
     name: string;
-    user_id: string | null;
+    user_id: string;
     trip_id: string;
     avatar_url: string | null;
     display_name: string | null;
@@ -419,7 +442,8 @@ export async function listMutualContacts(
      where tm.trip_id in (
        select trip_id from trip_members where user_id = $1
      )
-       and (tm.user_id is null or tm.user_id <> $1)
+       and tm.user_id is not null
+       and tm.user_id <> $1
      order by t.created_at desc`,
     [userId],
   );
@@ -429,7 +453,7 @@ export async function listMutualContacts(
     {
       key: string;
       name: string;
-      userId: string | null;
+      userId: string;
       avatarUrl: string | null;
       tripIds: Set<string>;
       latestAt: number;
@@ -437,9 +461,7 @@ export async function listMutualContacts(
   >();
 
   for (const r of rows) {
-    const key = r.user_id
-      ? `u:${r.user_id}`
-      : `n:${r.name.trim().toLowerCase()}`;
+    const key = `u:${r.user_id}`;
     const displayName = (r.display_name?.trim() || r.name).trim();
     const ts = new Date(r.trip_created_at).getTime() || 0;
     let entry = map.get(key);
@@ -462,13 +484,9 @@ export async function listMutualContacts(
 
   return Array.from(map.values())
     .sort((a, b) => {
-      // Linked accounts with more shared trips & recent trips rank highest
-      const aLinked = a.userId ? 1 : 0;
-      const bLinked = b.userId ? 1 : 0;
       if (b.tripIds.size !== a.tripIds.size) {
         return b.tripIds.size - a.tripIds.size;
       }
-      if (aLinked !== bLinked) return bLinked - aLinked;
       if (b.latestAt !== a.latestAt) return b.latestAt - a.latestAt;
       return a.name.localeCompare(b.name);
     })
@@ -479,6 +497,44 @@ export async function listMutualContacts(
       avatarUrl: m.avatarUrl,
       tripCount: m.tripIds.size,
     }));
+}
+
+/**
+ * Auto-claims any unclaimed guest trip spots stored in a user's browser cookie
+ * once they sign in, upgrading their guest history seamlessly into their account.
+ */
+export async function claimGuestTripsForUser(
+  user: { id: string; email: string | null },
+  guestTrips: Record<string, string>,
+): Promise<void> {
+  const entries = Object.entries(guestTrips);
+  if (entries.length === 0) return;
+
+  for (const [tripId, memberId] of entries) {
+    if (!tripId || !memberId) continue;
+    const alreadyInTrip = await sql<{ id: string }>(
+      "select id from trip_members where trip_id = $1 and user_id = $2 limit 1",
+      [tripId, user.id],
+    );
+    if (alreadyInTrip.length > 0) continue;
+
+    const claimed = await sql<{ id: string }>(
+      `update trip_members
+       set user_id = $1, email = coalesce(email, $2)
+       where id = $3 and trip_id = $4 and user_id is null
+       returning id`,
+      [user.id, user.email, memberId, tripId],
+    );
+
+    if (claimed.length > 0) {
+      await sql(
+        `update push_subscriptions
+         set user_id = $1
+         where guest_member_id = $2 and user_id is null`,
+        [user.id, memberId],
+      ).catch(() => undefined);
+    }
+  }
 }
 
 async function getAllowedMutualProfiles(

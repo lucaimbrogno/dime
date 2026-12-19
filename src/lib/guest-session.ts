@@ -86,3 +86,13 @@ export async function attachGuestTripCookie(
     maxAge: MAX_AGE_SECONDS,
   });
 }
+
+export function clearGuestTripsCookie(response: NextResponse): void {
+  response.cookies.set(GUEST_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 0,
+  });
+}

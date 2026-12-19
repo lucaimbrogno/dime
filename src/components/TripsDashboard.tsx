@@ -255,8 +255,15 @@ export function TripsDashboard({
                         size="md"
                       />
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-50 truncate">
-                          {friend.name}
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-50 truncate">
+                            {friend.name}
+                          </span>
+                          {friend.userId && (
+                            <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                              On Dime
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400">
                           {friend.tripCount}{" "}
@@ -349,13 +356,15 @@ export function TripsDashboard({
           defaultUserName={profile?.displayName}
           defaultUserAvatar={profile?.avatarUrl}
           defaultCurrency={profile?.defaultCurrency}
-          suggestedMutuals={initialFriends.map((f) => ({
-            key: f.key,
-            name: f.name,
-            userId: f.userId,
-            avatarUrl: f.avatarUrl,
-            tripCount: f.tripCount,
-          }))}
+          suggestedMutuals={initialFriends
+            .filter((f) => Boolean(f.userId))
+            .map((f) => ({
+              key: f.key,
+              name: f.name,
+              userId: f.userId,
+              avatarUrl: f.avatarUrl,
+              tripCount: f.tripCount,
+            }))}
           onClose={() => setShowNewTrip(false)}
           onCreated={(created) => {
             setShowNewTrip(false);

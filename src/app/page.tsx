@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { TripsDashboard } from "@/components/TripsDashboard";
 import { getPageAccess } from "@/lib/api-auth";
 import { getUserProfile } from "@/lib/profile-repo";
-import { listDashboardData } from "@/lib/trips-repo";
+import { claimGuestTripsForUser, listDashboardData } from "@/lib/trips-repo";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,10 @@ export default async function HomePage() {
 
   if (authEnabled && !user && !hasGuestAccess) {
     redirect("/login");
+  }
+
+  if (user && hasGuestAccess) {
+    await claimGuestTripsForUser(user, guestTrips).catch(() => undefined);
   }
 
   const [{ trips, friends }, profile] = await Promise.all([

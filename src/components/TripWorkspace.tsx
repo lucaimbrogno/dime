@@ -1012,7 +1012,7 @@ export function TripWorkspace({
               {availableMutuals.length > 0 && (
                 <div className="space-y-1.5 pt-1">
                   <div className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                    Past trip-mates (tap to add)
+                    People on Dime (auto-adds them)
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {availableMutuals.map((mutual) => (

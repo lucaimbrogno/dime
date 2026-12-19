@@ -300,7 +300,7 @@ export function NewTripModal({
             {remainingMutuals.length > 0 && (
               <div className="space-y-1.5 pt-0.5">
                 <div className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                  Past trip-mates (tap to add)
+                  People on Dime (auto-adds them)
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {remainingMutuals.map((mutual) => (
