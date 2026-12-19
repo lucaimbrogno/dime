@@ -38,10 +38,10 @@ export async function scanReceiptImage(params: {
 }`;
 
   const requestBody = JSON.stringify({
-    model: "gpt-4o-mini",
-    temperature: 0.1,
+    model: "gpt-6-luna",
+    reasoning_effort: "none",
     response_format: { type: "json_object" },
-    max_tokens: 900,
+    max_completion_tokens: 900,
     messages: [
       {
         role: "user",
