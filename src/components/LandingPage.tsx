@@ -12,6 +12,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { DimeLogo } from "./DimeLogo";
+import { InstallAppPrompt } from "./InstallAppBanner";
 import { ThemeToggle } from "./ThemeToggle";
 
 const PREVIEW_TRIPS = [
@@ -288,6 +289,8 @@ export function LandingPage() {
             </div>
           </div>
         </section>
+
+        <InstallAppPrompt variant="landing" />
       </main>
 
       {/* Quiet Footer */}

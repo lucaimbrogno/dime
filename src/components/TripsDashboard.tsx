@@ -14,6 +14,7 @@ import {
 import { formatMoney } from "@/lib/currency";
 import type { FriendSummary, TripSummary, UserProfile } from "@/lib/types";
 import { DimeLogo } from "./DimeLogo";
+import { InstallAppPrompt } from "./InstallAppBanner";
 import { MemberAvatar } from "./MemberAvatar";
 import { NewTripModal } from "./NewTripModal";
 import { ThemeToggle } from "./ThemeToggle";
@@ -100,6 +101,8 @@ export function TripsDashboard({
       </header>
 
       <main className="max-w-2xl mx-auto px-4 pt-6 space-y-4">
+        <InstallAppPrompt variant="banner" />
+
         <div className="flex items-center justify-between gap-3 px-0.5">
           {showViewToggle ? (
             <div className="inline-flex rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-transparent dark:border-slate-800 p-1">

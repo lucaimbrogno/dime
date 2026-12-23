@@ -14,6 +14,7 @@ import {
 import { CURRENCIES } from "@/lib/currency";
 import { createClient } from "@/lib/supabase/client";
 import type { UserProfile } from "@/lib/types";
+import { InstallAppPrompt } from "./InstallAppBanner";
 import { MemberAvatar } from "./MemberAvatar";
 import { PushToggle } from "./PushToggle";
 import { ThemeToggle } from "./ThemeToggle";
@@ -350,9 +351,10 @@ export function ProfileView({ initialProfile }: ProfileViewProps) {
           </section>
         </form>
 
-        {/* Notifications Card */}
+        {/* Notifications & App Install Card */}
         <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5">
           <PushToggle />
+          <InstallAppPrompt variant="row" />
         </section>
 
         {/* Sign Out */}

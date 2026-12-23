@@ -563,8 +563,7 @@ export function ExpenseModal({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
-              capture="environment"
+              accept="image/*,.heic,.heif"
               className="hidden"
               onChange={(e) => void handleReceiptFile(e.target.files?.[0])}
             />
