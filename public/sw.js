@@ -1,4 +1,4 @@
-const CACHE_NAME = "dime-pwa-v3";
+const CACHE_NAME = "dime-pwa-v4";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/icon.svg",
@@ -39,6 +39,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname.startsWith("/auth/")) return;
   if (url.pathname.startsWith("/_next/webpack-hmr")) return;
 
   if (request.mode === "navigate") {

@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { LandingPage } from "@/components/LandingPage";
 import { TripsDashboard } from "@/components/TripsDashboard";
 import { getPageAccess } from "@/lib/api-auth";
 import { getUserProfile } from "@/lib/profile-repo";
@@ -11,7 +11,7 @@ export default async function HomePage() {
   const hasGuestAccess = Object.keys(guestTrips).length > 0;
 
   if (authEnabled && !user && !hasGuestAccess) {
-    redirect("/login");
+    return <LandingPage />;
   }
 
   if (user && hasGuestAccess) {
@@ -24,7 +24,7 @@ export default async function HomePage() {
   ]);
 
   if (authEnabled && !user && trips.length === 0) {
-    redirect("/login");
+    return <LandingPage />;
   }
 
   return (

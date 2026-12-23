@@ -3,12 +3,26 @@ import { type NextRequest, NextResponse } from "next/server";
 import { getSupabaseConfig } from "@/lib/supabase/config";
 
 const GUEST_COOKIE_NAME = "dime_guest_trips";
-const PUBLIC_PATHS = ["/login", "/auth/callback", "/join"];
+const PUBLIC_PREFIXES = ["/login", "/auth/callback", "/join"];
 
 export async function middleware(request: NextRequest) {
   const config = getSupabaseConfig();
   if (!config) {
     return NextResponse.next();
+  }
+
+  const pathname = request.nextUrl.pathname;
+
+  // If Supabase redirected a magic link / OTP callback to "/" (Site URL fallback),
+  // forward it cleanly to /auth/callback so the code or token_hash is exchanged.
+  if (
+    pathname === "/" &&
+    (request.nextUrl.searchParams.has("code") ||
+      request.nextUrl.searchParams.has("token_hash"))
+  ) {
+    const callbackUrl = request.nextUrl.clone();
+    callbackUrl.pathname = "/auth/callback";
+    return NextResponse.redirect(callbackUrl);
   }
 
   let response = NextResponse.next({ request });
@@ -34,11 +48,12 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
   const isApi = pathname.startsWith("/api/");
-  const isPublic = PUBLIC_PATHS.some(
-    (p) => pathname === p || pathname.startsWith(`${p}/`),
-  );
+  const isPublic =
+    pathname === "/" ||
+    PUBLIC_PREFIXES.some(
+      (p) => pathname === p || pathname.startsWith(`${p}/`),
+    );
   const hasGuestCookie = Boolean(request.cookies.get(GUEST_COOKIE_NAME)?.value);
 
   if (!user && !hasGuestCookie && !isPublic && !isApi) {

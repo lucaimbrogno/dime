@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Loader2, MailCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -14,23 +15,62 @@ interface LoginFormProps {
 
 type Step = "email" | "sent" | "password";
 
+function getInitialErrorMessage(code?: string | null): string | null {
+  if (!code) return null;
+  if (code === "pkce") {
+    return "That sign-in link opened in a different browser than where you requested it. Try requesting a fresh link in Safari, or enter the 6-digit code if your email has one.";
+  }
+  if (code === "expired") {
+    return "That sign-in link expired or was already used. Send yourself a fresh one below.";
+  }
+  return "We couldn't complete sign-in from that link. Try again below.";
+}
+
 export function LoginForm({ nextPath, initialError }: LoginFormProps) {
   const router = useRouter();
   const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [showCodeBox, setShowCodeBox] = useState(false);
   const [password, setPassword] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(
-    initialError === "auth"
-      ? "That sign-in link expired or was already used. Try again."
-      : null,
+    getInitialErrorMessage(initialError),
   );
   const [notice, setNotice] = useState<string | null>(null);
 
   const safeNext =
     nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/";
+
+  // Handle implicit-flow hash tokens (#access_token=... or #error_description=...) if Supabase redirects with a hash
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.location.hash) return;
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
+    const accessToken = hashParams.get("access_token");
+    const refreshToken = hashParams.get("refresh_token");
+    const hashError = hashParams.get("error_description");
+
+    if (hashError) {
+      setError(hashError.replace(/\+/g, " "));
+      return;
+    }
+
+    if (accessToken && refreshToken) {
+      const supabase = createClient();
+      void supabase.auth
+        .setSession({ access_token: accessToken, refresh_token: refreshToken })
+        .then(({ error: sessionErr }) => {
+          if (!sessionErr) {
+            router.push(safeNext);
+            router.refresh();
+          } else {
+            setError(sessionErr.message);
+          }
+        });
+    }
+  }, [router, safeNext]);
 
   async function sendMagicLink(targetEmail: string) {
     const supabase = createClient();
@@ -42,7 +82,15 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
         emailRedirectTo: redirectTo,
       },
     });
-    if (otpError) throw otpError;
+    if (otpError) {
+      const lower = otpError.message.toLowerCase();
+      if (lower.includes("rate limit") || lower.includes("429")) {
+        throw new Error(
+          "Too many sign-in emails sent recently (Supabase's default limit is 2/hour). Wait a few minutes or sign in with password below.",
+        );
+      }
+      throw otpError;
+    }
   }
 
   async function handleSendLink(e: React.FormEvent) {
@@ -54,10 +102,37 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
     setLoading(true);
     try {
       await sendMagicLink(cleanEmail);
+      setOtpCode("");
       setStep("sent");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send link");
     } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleVerifyCode(rawCode: string) {
+    const digits = rawCode.replace(/\D/g, "").slice(0, 6);
+    if (digits.length !== 6 || loading) return;
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      const supabase = createClient();
+      const { error: verifyErr } = await supabase.auth.verifyOtp({
+        email: email.trim(),
+        token: digits,
+        type: "email",
+      });
+      if (verifyErr) throw verifyErr;
+      router.push(safeNext);
+      router.refresh();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "That code didn't match. Check your email and try again.",
+      );
       setLoading(false);
     }
   }
@@ -101,7 +176,14 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <div className="max-w-md w-full mx-auto px-4 pt-5 flex justify-end">
+      <div className="max-w-md w-full mx-auto px-4 pt-5 flex items-center justify-between">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Home
+        </Link>
         <ThemeToggle />
       </div>
 
@@ -110,7 +192,7 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
           <div className="text-center space-y-2">
             <DimeLogo size="lg" className="mx-auto shadow-sm" />
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              Dime
+              Sign in to Dime
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {safeNext.startsWith("/join/")
@@ -121,7 +203,7 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
 
           <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
             {error && (
-              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
                 {error}
               </div>
             )}
@@ -181,7 +263,7 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
             )}
 
             {step === "sent" && (
-              <div className="space-y-4 text-center py-2">
+              <div className="space-y-4 text-center py-1">
                 <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center">
                   <MailCheck className="w-6 h-6" />
                 </div>
@@ -198,11 +280,58 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
                   </p>
                 </div>
 
-                <div className="flex items-center justify-center gap-4 pt-2 text-xs">
+                {showCodeBox ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleVerifyCode(otpCode);
+                    }}
+                    className="space-y-2.5 pt-1 text-left"
+                  >
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={(e) => {
+                        const digits = e.target.value
+                          .replace(/\D/g, "")
+                          .slice(0, 6);
+                        setOtpCode(digits);
+                        if (digits.length === 6) {
+                          void handleVerifyCode(digits);
+                        }
+                      }}
+                      placeholder="6-digit code"
+                      autoFocus
+                      className="w-full h-12 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 px-3.5 text-center text-lg font-bold tracking-[0.3em] tabular-nums text-slate-900 dark:text-slate-50 placeholder:text-slate-400 placeholder:tracking-normal placeholder:font-normal placeholder:text-sm focus:bg-white dark:focus:bg-slate-800 focus:border-emerald-500 focus:outline-none transition"
+                    />
+                    <button
+                      type="submit"
+                      disabled={loading || otpCode.length < 6}
+                      className="w-full h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold transition inline-flex items-center justify-center gap-2"
+                    >
+                      {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      Verify code
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowCodeBox(true)}
+                    className="text-xs font-medium text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                  >
+                    Have a 6-digit code instead?
+                  </button>
+                )}
+
+                <div className="flex items-center justify-center gap-4 pt-1 text-xs">
                   <button
                     type="button"
                     onClick={() => {
                       setStep("email");
+                      setShowCodeBox(false);
                       setError(null);
                       setNotice(null);
                     }}
